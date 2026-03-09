@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VoxPerfect — AI Vocal Coach</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
+</head>
+<body>
+  <div id="app">
+    <!-- Top Bar -->
+    <header id="top-bar">
+      <div class="logo">VoxPerfect</div>
+      <nav>
+        <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn" data-view="train">Train</button>
+        <button class="nav-btn" data-view="exercises">Exercises</button>
+        <button class="nav-btn" data-view="progress">Progress</button>
+        <button class="nav-btn" data-view="settings">Settings</button>
+      </nav>
+    </header>
+
+    <!-- Main Content Area -->
+    <main id="main-content">
+
+      <!-- ===== DASHBOARD VIEW ===== -->
+      <section id="view-dashboard" class="view active">
+        <div class="dashboard-grid">
+          <div class="card hero-card">
+            <h1>Welcome to VoxPerfect</h1>
+            <p>The most advanced AI vocal coach in your browser. No downloads, no subscriptions.</p>
+            <button id="btn-start-session" class="btn-primary btn-large">Start Vocal Session</button>
+          </div>
+          <div class="card stat-card">
+            <h3>Vocal Range</h3>
+            <div id="stat-range" class="stat-value">--</div>
+            <div id="stat-range-notes" class="stat-sub">Tap "Train" to discover</div>
+          </div>
+          <div class="card stat-card">
+            <h3>Pitch Accuracy</h3>
+            <div id="stat-accuracy" class="stat-value">--</div>
+            <div class="stat-sub">Average cents deviation</div>
+          </div>
+          <div class="card stat-card">
+            <h3>Sessions</h3>
+            <div id="stat-sessions" class="stat-value">0</div>
+            <div class="stat-sub">Total training sessions</div>
+          </div>
+          <div class="card stat-card">
+            <h3>Streak</h3>
+            <div id="stat-streak" class="stat-value">0 days</div>
+            <div class="stat-sub">Keep practicing daily!</div>
+          </div>
+          <div class="card tips-card">
+            <h3>Today's Focus</h3>
+            <div id="daily-tip"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== TRAINING VIEW ===== -->
+      <section id="view-train" class="view">
+        <div class="train-layout">
+          <!-- Pitch Display -->
+          <div class="card pitch-display-card">
+            <div class="pitch-header">
+              <div>
+                <span id="current-note" class="note-display">--</span>
+                <span id="current-octave" class="octave-display"></span>
+              </div>
+              <div id="cents-display" class="cents-display">
+                <span id="cents-value">0</span>
+                <span class="cents-label">cents</span>
+              </div>
+              <div id="freq-display" class="freq-display">-- Hz</div>
+            </div>
+            <div class="pitch-meter-container">
+              <div class="pitch-meter-labels">
+                <span>-50¢</span><span>Sharp/Flat</span><span>+50¢</span>
+              </div>
+              <div class="pitch-meter">
+                <div class="pitch-meter-center"></div>
+                <div id="pitch-needle" class="pitch-needle"></div>
+              </div>
+            </div>
+            <div class="accuracy-ring-container">
+              <canvas id="accuracy-ring" width="200" height="200"></canvas>
+              <div id="accuracy-percent" class="accuracy-text">--%</div>
+            </div>
+          </div>
+
+          <!-- Visualizations -->
+          <div class="card viz-card">
+            <div class="viz-tabs">
+              <button class="viz-tab active" data-viz="waveform">Waveform</button>
+              <button class="viz-tab" data-viz="spectrogram">Spectrogram</button>
+              <button class="viz-tab" data-viz="pitch-history">Pitch History</button>
+              <button class="viz-tab" data-viz="harmonics">Harmonics</button>
+              <button class="viz-tab" data-viz="formants">Formants</button>
+            </div>
+            <canvas id="viz-canvas" width="900" height="300"></canvas>
+          </div>
+
+          <!-- Vocal Metrics Panel -->
+          <div class="card metrics-card">
+            <h3>Live Vocal Metrics</h3>
+            <div class="metrics-grid">
+              <div class="metric">
+                <label>Volume (dB)</label>
+                <div class="meter-bar"><div id="meter-volume" class="meter-fill"></div></div>
+                <span id="val-volume">--</span>
+              </div>
+              <div class="metric">
+                <label>Vibrato Rate</label>
+                <div class="meter-bar"><div id="meter-vibrato-rate" class="meter-fill vibrato"></div></div>
+                <span id="val-vibrato-rate">-- Hz</span>
+              </div>
+              <div class="metric">
+                <label>Vibrato Extent</label>
+                <div class="meter-bar"><div id="meter-vibrato-extent" class="meter-fill vibrato"></div></div>
+                <span id="val-vibrato-extent">-- cents</span>
+              </div>
+              <div class="metric">
+                <label>Tone Clarity</label>
+                <div class="meter-bar"><div id="meter-clarity" class="meter-fill clarity"></div></div>
+                <span id="val-clarity">--%</span>
+              </div>
+              <div class="metric">
+                <label>Breath Support</label>
+                <div class="meter-bar"><div id="meter-breath" class="meter-fill breath"></div></div>
+                <span id="val-breath">--</span>
+              </div>
+              <div class="metric">
+                <label>Harmonics Richness</label>
+                <div class="meter-bar"><div id="meter-harmonics" class="meter-fill harmonics"></div></div>
+                <span id="val-harmonics">--%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Controls -->
+          <div class="card controls-card">
+            <div class="control-row">
+              <button id="btn-mic-toggle" class="btn-primary">Start Microphone</button>
+              <button id="btn-record" class="btn-secondary" disabled>Record</button>
+              <button id="btn-play-ref" class="btn-secondary">Reference Tone</button>
+            </div>
+            <div class="control-row">
+              <label>Target Note:
+                <select id="target-note">
+                  <option value="">Free Pitch</option>
+                </select>
+              </label>
+              <label>Reference Pitch:
+                <input type="number" id="ref-pitch" value="440" min="415" max="466" step="1"> Hz
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== EXERCISES VIEW ===== -->
+      <section id="view-exercises" class="view">
+        <div class="exercises-layout">
+          <div class="card exercise-list-card">
+            <h2>Vocal Exercises</h2>
+            <p class="subtitle">AI-selected based on your weaknesses</p>
+            <div id="exercise-categories"></div>
+          </div>
+          <div class="card exercise-player-card" id="exercise-player" style="display:none;">
+            <h3 id="exercise-title"></h3>
+            <p id="exercise-description"></p>
+            <div class="exercise-staff">
+              <canvas id="exercise-canvas" width="900" height="250"></canvas>
+            </div>
+            <div class="exercise-controls">
+              <button id="btn-exercise-start" class="btn-primary">Begin Exercise</button>
+              <button id="btn-exercise-stop" class="btn-secondary" disabled>Stop</button>
+              <div class="exercise-tempo">
+                <label>BPM: <input type="range" id="exercise-bpm" min="40" max="200" value="80"><span id="exercise-bpm-val">80</span></label>
+              </div>
+            </div>
+            <div id="exercise-feedback" class="exercise-feedback"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== PROGRESS VIEW ===== -->
+      <section id="view-progress" class="view">
+        <div class="progress-layout">
+          <div class="card">
+            <h2>Your Vocal Progress</h2>
+            <div class="progress-tabs">
+              <button class="prog-tab active" data-prog="range">Range</button>
+              <button class="prog-tab" data-prog="accuracy">Accuracy</button>
+              <button class="prog-tab" data-prog="tone">Tone Quality</button>
+              <button class="prog-tab" data-prog="sessions">Sessions</button>
+            </div>
+            <canvas id="progress-chart" width="900" height="400"></canvas>
+          </div>
+          <div class="card">
+            <h3>Vocal Range Map</h3>
+            <div id="range-map" class="range-map"></div>
+          </div>
+          <div class="card">
+            <h3>Session History</h3>
+            <div id="session-history" class="session-history"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== SETTINGS VIEW ===== -->
+      <section id="view-settings" class="view">
+        <div class="settings-layout">
+          <div class="card">
+            <h2>Settings</h2>
+            <div class="setting-group">
+              <h3>Audio</h3>
+              <label>Input Device:
+                <select id="setting-input-device"></select>
+              </label>
+              <label>Reference Pitch (A4):
+                <input type="number" id="setting-ref-pitch" value="440" min="415" max="466"> Hz
+              </label>
+              <label>Noise Gate Threshold:
+                <input type="range" id="setting-noise-gate" min="-80" max="-20" value="-45"> <span id="noise-gate-val">-45 dB</span>
+              </label>
+            </div>
+            <div class="setting-group">
+              <h3>Voice Type</h3>
+              <div class="voice-type-selector">
+                <button class="voice-btn" data-type="soprano">Soprano</button>
+                <button class="voice-btn" data-type="mezzo">Mezzo-Soprano</button>
+                <button class="voice-btn" data-type="alto">Alto</button>
+                <button class="voice-btn" data-type="countertenor">Countertenor</button>
+                <button class="voice-btn" data-type="tenor">Tenor</button>
+                <button class="voice-btn" data-type="baritone">Baritone</button>
+                <button class="voice-btn active" data-type="bass">Bass</button>
+                <button class="voice-btn" data-type="auto">Auto-Detect</button>
+              </div>
+            </div>
+            <div class="setting-group">
+              <h3>Display</h3>
+              <label><input type="checkbox" id="setting-dark-mode" checked> Dark Mode</label>
+              <label><input type="checkbox" id="setting-show-cents" checked> Show Cents Deviation</label>
+              <label><input type="checkbox" id="setting-show-freq" checked> Show Frequency</label>
+            </div>
+            <div class="setting-group">
+              <h3>Data</h3>
+              <button id="btn-export-data" class="btn-secondary">Export Progress Data</button>
+              <button id="btn-clear-data" class="btn-danger">Clear All Data</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Audio Worklet for pitch detection runs in separate thread -->
+  <script src="src/audio-processor.js"></script>
+  <script src="src/pitch-detection.js"></script>
+  <script src="src/vocal-analysis.js"></script>
+  <script src="src/exercises.js"></script>
+  <script src="src/visualizations.js"></script>
+  <script src="src/progress-tracker.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>
