@@ -1,8 +1,7 @@
 /**
  * VoxPerfect — Main Application Controller
  *
- * Orchestrates all modules: audio processing, pitch detection,
- * vocal analysis, visualizations, exercises, and progress tracking.
+ * Orchestrates all modules and integrates the guided experience.
  */
 
 (async function() {
@@ -17,16 +16,12 @@
     noiseGateDb: -45,
     targetNote: null,
     voiceType: 'auto',
-
-    // Session tracking
     sessionActive: false,
     sessionStart: 0,
     pitchSamples: [],
     lowestMidi: Infinity,
     highestMidi: -Infinity,
     accuracySamples: [],
-
-    // Analysis frame rate control
     lastFrameTime: 0,
     targetFPS: 60
   };
@@ -38,22 +33,22 @@
   const breathAnalyzer = new VocalAnalysis.BreathAnalyzer();
   const exerciseRunner = new Exercises.ExerciseRunner();
 
-  // ===== Visualizations =====
   let spectrogramRenderer = null;
   let pitchHistoryRenderer = null;
 
-  // ===== DOM Elements =====
   const $ = (id) => document.getElementById(id);
   const $$ = (sel) => document.querySelectorAll(sel);
 
   // ===== Initialize =====
   async function init() {
     await ProgressTracker.init();
+    Guide.init();
     setupNavigation();
     setupControls();
     setupExercises();
     setupSettings();
     await updateDashboard();
+    await Guide.updateCurriculum();
     populateTargetNotes();
     showDailyTip();
   }
@@ -61,15 +56,21 @@
   // ===== Navigation =====
   function setupNavigation() {
     $$('.nav-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const view = btn.dataset.view;
-        switchView(view);
-      });
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
     $('btn-start-session').addEventListener('click', () => {
       switchView('train');
       if (!state.micActive) toggleMic();
+    });
+
+    $('btn-next-lesson').addEventListener('click', async () => {
+      const curriculum = await Guide.updateCurriculum();
+      const lesson = Guide.CURRICULUM[Math.min(curriculum.lessonIdx, Guide.CURRICULUM.length - 1)];
+      // Navigate to exercises and select the right one
+      switchView('exercises');
+      const exercise = Exercises.EXERCISES.find(e => e.id === lesson.exercise);
+      if (exercise) selectExercise(exercise);
     });
   }
 
@@ -79,7 +80,10 @@
     $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
 
     if (view === 'progress') refreshProgress();
-    if (view === 'dashboard') updateDashboard();
+    if (view === 'dashboard') { updateDashboard(); Guide.updateCurriculum(); }
+    if (view === 'train' && !state.micActive) {
+      Guide.addCoachMessage("Click <strong>Start Microphone</strong> to begin. Once it's on, sing any note and watch the display come alive. I'll guide you from there.");
+    }
   }
 
   // ===== Microphone Controls =====
@@ -96,7 +100,6 @@
       state.refA4 = parseInt(e.target.value) || 440;
     });
 
-    // Visualization tabs
     $$('.viz-tab').forEach(tab => {
       tab.addEventListener('click', () => {
         $$('.viz-tab').forEach(t => t.classList.remove('active'));
@@ -110,37 +113,40 @@
     const btn = $('btn-mic-toggle');
 
     if (state.micActive) {
-      // Stop
       AudioProcessor.destroy();
       state.micActive = false;
       btn.textContent = 'Start Microphone';
       btn.classList.remove('recording');
+      btn.classList.add('pulse-glow');
       $('btn-record').disabled = true;
       endSession();
     } else {
       try {
         btn.textContent = 'Connecting...';
+        btn.classList.remove('pulse-glow');
         const info = await AudioProcessor.init();
         state.micActive = true;
         btn.textContent = 'Stop Microphone';
         btn.classList.add('recording');
         $('btn-record').disabled = false;
 
-        // Init visualization renderers
         const canvas = $('viz-canvas');
         spectrogramRenderer = new Visualizations.SpectrogramRenderer(canvas.width, canvas.height);
         spectrogramRenderer.init(canvas.getContext('2d'));
         pitchHistoryRenderer = new Visualizations.PitchHistoryRenderer(300);
 
-        // Update formant analyzer sample rate
         formantAnalyzer.sampleRate = info.sampleRate;
+        Guide.resetCoachState();
 
         startSession();
         startAnalysisLoop();
+
+        Guide.addCoachMessage("Microphone is live! Now sing a comfortable note — try a medium-pitch \"Ahhh\". Watch the note name, pitch meter, and accuracy ring respond to your voice.");
       } catch (err) {
         btn.textContent = 'Start Microphone';
+        btn.classList.add('pulse-glow');
         console.error('Microphone error:', err);
-        alert('Could not access microphone. Please allow microphone access and try again.');
+        Guide.addCoachMessage("I couldn't access your microphone. Please click the microphone/camera icon in your browser's address bar, allow access, and try again.");
       }
     }
   }
@@ -149,21 +155,22 @@
     const btn = $('btn-record');
     if (AudioProcessor.getRecordingState()) {
       const blob = await AudioProcessor.stopRecording();
-      btn.textContent = 'Record';
+      btn.textContent = 'Record Session';
       btn.classList.remove('recording');
       if (blob) {
-        // Download recording
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
         a.download = `voxperfect-recording-${Date.now()}.webm`;
         a.click();
         URL.revokeObjectURL(url);
+        Guide.addCoachMessage("Recording saved! Listen back to hear how you sound. Tip: you'll notice things in playback that you miss while singing.");
       }
     } else {
       AudioProcessor.startRecording();
       btn.textContent = 'Stop Recording';
       btn.classList.add('recording');
+      Guide.addCoachMessage("Recording started. Sing your best — you can download and listen back when you stop recording.");
     }
   }
 
@@ -172,9 +179,9 @@
     if (refTonePlaying) {
       AudioProcessor.stopReferenceTone();
       refTonePlaying = false;
-      $('btn-play-ref').textContent = 'Reference Tone';
+      $('btn-play-ref').textContent = 'Play Reference Tone';
     } else {
-      const targetMidi = state.targetNote || 69; // A4
+      const targetMidi = state.targetNote || 69;
       const freq = state.refA4 * Math.pow(2, (targetMidi - 69) / 12);
       AudioProcessor.playReferenceTone(freq);
       refTonePlaying = true;
@@ -182,7 +189,7 @@
     }
   }
 
-  // ===== Session Management =====
+  // ===== Session =====
   function startSession() {
     state.sessionActive = true;
     state.sessionStart = Date.now();
@@ -199,9 +206,8 @@
     state.sessionActive = false;
 
     const duration = (Date.now() - state.sessionStart) / 1000;
-    if (duration < 10) return; // Don't save very short sessions
+    if (duration < 10) return;
 
-    // Calculate session stats
     const validAccuracies = state.accuracySamples.filter(a => a >= 0);
     const avgAccuracy = validAccuracies.length > 0
       ? validAccuracies.reduce((a, b) => a + b) / validAccuracies.length : 0;
@@ -217,28 +223,36 @@
       lowestNote: state.lowestMidi < Infinity ? PitchDetector.freqToNote(440 * Math.pow(2, (state.lowestMidi - 69) / 12))?.note : null,
       highestNote: state.highestMidi > -Infinity ? PitchDetector.freqToNote(440 * Math.pow(2, (state.highestMidi - 69) / 12))?.note : null
     });
+
+    // Award XP for session
+    const sessionXP = Math.round(Math.min(50, duration / 60 * 5 + avgAccuracy / 10));
+    if (sessionXP > 0) {
+      let xp = await ProgressTracker.getSetting('xp', 0);
+      xp += sessionXP;
+      await ProgressTracker.saveSetting('xp', xp);
+    }
+
+    const durationMin = Math.round(duration / 60);
+    if (durationMin >= 1) {
+      Guide.addCoachMessage(`Session complete! <strong>${durationMin} minute${durationMin !== 1 ? 's' : ''}</strong> practiced. Average accuracy: <strong>${Math.round(avgAccuracy)}%</strong>. You earned <strong>${sessionXP} XP</strong>. Keep it up!`);
+    }
   }
 
-  // ===== Main Analysis Loop =====
+  // ===== Analysis Loop =====
   function startAnalysisLoop() {
     const frameInterval = 1000 / state.targetFPS;
-
     function loop(timestamp) {
       if (!state.micActive) return;
-
       if (timestamp - state.lastFrameTime >= frameInterval) {
         state.lastFrameTime = timestamp;
         analyzeFrame();
       }
-
       requestAnimationFrame(loop);
     }
-
     requestAnimationFrame(loop);
   }
 
   function analyzeFrame() {
-    // Get audio data
     const timeDomain = AudioProcessor.getTimeDomainData();
     const freqData = AudioProcessor.getFrequencyData();
     const freqMagnitudes = AudioProcessor.getFrequencyMagnitudes();
@@ -249,17 +263,14 @@
     const sampleRate = AudioProcessor.getSampleRate();
     const fftSize = AudioProcessor.getFFTSize();
 
-    // ===== Volume / Noise Gate =====
     const rms = VocalAnalysis.calculateRMS(timeDomain);
     const dbLevel = VocalAnalysis.rmsToDb(rms);
     const aboveGate = dbLevel > state.noiseGateDb;
 
-    // Update volume meter
     const volumePercent = Math.max(0, Math.min(100, (dbLevel + 80) / 60 * 100));
     $('meter-volume').style.width = volumePercent + '%';
     $('val-volume').textContent = Math.round(dbLevel) + ' dB';
 
-    // ===== Pitch Detection =====
     let pitchResult = { pitch: -1, confidence: 0 };
     let noteInfo = null;
 
@@ -269,28 +280,23 @@
       if (pitchResult.pitch > 0 && pitchResult.confidence > 0.5) {
         noteInfo = PitchDetector.freqToNote(pitchResult.pitch, state.refA4);
 
-        // Update pitch display
         $('current-note').textContent = noteInfo.note;
         $('current-octave').textContent = noteInfo.octave;
         $('freq-display').textContent = pitchResult.pitch.toFixed(1) + ' Hz';
 
-        // Cents deviation
         const centsVal = $('cents-value');
         centsVal.textContent = (noteInfo.cents >= 0 ? '+' : '') + noteInfo.cents.toFixed(1);
         if (Math.abs(noteInfo.cents) < 10) centsVal.style.color = '#00e676';
         else if (noteInfo.cents > 0) centsVal.style.color = '#ff6b6b';
         else centsVal.style.color = '#4ecdc4';
 
-        // Pitch needle (map -50..+50 cents to 0..100%)
         const needlePos = 50 + noteInfo.cents;
         $('pitch-needle').style.left = Math.max(0, Math.min(100, needlePos)) + '%';
 
-        // Track for session
         state.pitchSamples.push({ freq: pitchResult.pitch, cents: noteInfo.cents, midi: noteInfo.midi });
         if (noteInfo.midi < state.lowestMidi) state.lowestMidi = noteInfo.midi;
         if (noteInfo.midi > state.highestMidi) state.highestMidi = noteInfo.midi;
 
-        // Accuracy relative to target or nearest note
         let accuracy;
         if (state.targetNote) {
           const targetFreq = state.refA4 * Math.pow(2, (state.targetNote - 69) / 12);
@@ -301,17 +307,14 @@
         }
         state.accuracySamples.push(accuracy);
 
-        // Rolling accuracy display (last 60 samples)
         const recentAccuracy = state.accuracySamples.slice(-60);
         const avgAccuracy = recentAccuracy.reduce((a, b) => a + b) / recentAccuracy.length;
         $('accuracy-percent').textContent = Math.round(avgAccuracy) + '%';
 
-        // Draw accuracy ring
         const ringCanvas = $('accuracy-ring');
         const ringCtx = ringCanvas.getContext('2d');
         Visualizations.drawAccuracyRing(ringCtx, avgAccuracy, ringCanvas.width, ringCanvas.height);
 
-        // ===== Vocal Analysis =====
         // Vibrato
         vibratoAnalyzer.addPitch(pitchResult.pitch);
         const vibrato = vibratoAnalyzer.analyze();
@@ -328,41 +331,39 @@
         $('val-harmonics').textContent = Math.round(harmonics.richness * 100) + '%';
         $('meter-harmonics').style.width = (harmonics.richness * 100) + '%';
 
-        // Tone clarity (HNR-based)
         const clarity = Math.min(100, Math.max(0, (harmonics.hnr / 30) * 100));
         $('val-clarity').textContent = Math.round(clarity) + '%';
         $('meter-clarity').style.width = clarity + '%';
 
-        // Breath support
+        // Breath
         breathAnalyzer.addAmplitude(rms);
         const breath = breathAnalyzer.analyze();
         $('val-breath').textContent = breath.rating;
         $('meter-breath').style.width = (breath.overall * 100) + '%';
 
-        // ===== Exercise scoring =====
+        // AI Coach analysis
+        Guide.coachAnalyze(
+          { pitch: pitchResult.pitch, cents: noteInfo.cents },
+          vibrato, breath, harmonics, avgAccuracy
+        );
+
+        // Exercise scoring
         if (exerciseRunner.isRunning) {
           const target = exerciseRunner.getCurrentTarget();
-          if (target) {
-            exerciseRunner.scorePitch(pitchResult.pitch, target.freq);
-          }
+          if (target) exerciseRunner.scorePitch(pitchResult.pitch, target.freq);
         }
 
-        // ===== Visualizations =====
         updateVisualizations(waveformData, freqData, freqMagnitudes, pitchResult, noteInfo, formants, harmonics, sampleRate, fftSize);
-
       } else {
-        // Below confidence threshold
         updateVisualizationsNoVoice(waveformData, freqData, freqMagnitudes, sampleRate, fftSize);
       }
     } else {
-      // Below noise gate
       $('current-note').textContent = '--';
       $('current-octave').textContent = '';
       $('freq-display').textContent = '-- Hz';
       $('cents-value').textContent = '0';
-      $('cents-value').style.color = '#8888aa';
+      $('cents-value').style.color = '#8b8ba3';
       $('pitch-needle').style.left = '50%';
-
       breathAnalyzer.addAmplitude(0);
       updateVisualizationsNoVoice(waveformData, freqData, freqMagnitudes, sampleRate, fftSize);
     }
@@ -374,7 +375,6 @@
     const w = canvas.width;
     const h = canvas.height;
 
-    // Calculate target frequency for pitch history
     let targetFreq = null;
     if (exerciseRunner.isRunning) {
       const target = exerciseRunner.getCurrentTarget();
@@ -384,31 +384,21 @@
     }
 
     switch (state.currentViz) {
-      case 'waveform':
-        Visualizations.drawWaveform(ctx, waveform, w, h);
-        break;
-
+      case 'waveform': Visualizations.drawWaveform(ctx, waveform, w, h); break;
       case 'spectrogram':
         if (spectrogramRenderer) {
           spectrogramRenderer.addColumn(freqData, formants, pitch.pitch, sampleRate);
           spectrogramRenderer.draw(ctx);
         }
         break;
-
       case 'pitch-history':
         if (pitchHistoryRenderer) {
           pitchHistoryRenderer.addPoint(pitch.pitch, targetFreq);
           pitchHistoryRenderer.draw(ctx, w, h, state.refA4);
         }
         break;
-
-      case 'harmonics':
-        Visualizations.drawHarmonics(ctx, harmonics, w, h);
-        break;
-
-      case 'formants':
-        Visualizations.drawFormants(ctx, formants, w, h);
-        break;
+      case 'harmonics': Visualizations.drawHarmonics(ctx, harmonics, w, h); break;
+      case 'formants': Visualizations.drawFormants(ctx, formants, w, h); break;
     }
   }
 
@@ -419,9 +409,7 @@
     const h = canvas.height;
 
     switch (state.currentViz) {
-      case 'waveform':
-        Visualizations.drawWaveform(ctx, waveform, w, h);
-        break;
+      case 'waveform': Visualizations.drawWaveform(ctx, waveform, w, h); break;
       case 'spectrogram':
         if (spectrogramRenderer) {
           spectrogramRenderer.addColumn(freqData, null, -1, sampleRate);
@@ -434,16 +422,11 @@
           pitchHistoryRenderer.draw(ctx, w, h, state.refA4);
         }
         break;
-      case 'harmonics':
-        Visualizations.drawHarmonics(ctx, null, w, h);
-        break;
-      case 'formants':
-        Visualizations.drawFormants(ctx, null, w, h);
-        break;
+      case 'harmonics': Visualizations.drawHarmonics(ctx, null, w, h); break;
+      case 'formants': Visualizations.drawFormants(ctx, null, w, h); break;
     }
   }
 
-  // ===== Target Note Selector =====
   function populateTargetNotes() {
     const select = $('target-note');
     const notes = PitchDetector.generateNoteRange(36, 84, state.refA4);
@@ -479,7 +462,6 @@
       container.appendChild(catDiv);
     }
 
-    // Exercise controls
     $('btn-exercise-start').addEventListener('click', startExercise);
     $('btn-exercise-stop').addEventListener('click', stopExercise);
     $('exercise-bpm').addEventListener('input', (e) => {
@@ -492,22 +474,23 @@
   function selectExercise(exercise) {
     selectedExercise = exercise;
 
-    // Highlight selection
     $$('.exercise-item').forEach(item => item.classList.remove('active'));
     const items = $$('.exercise-item');
-    const exercises = Exercises.EXERCISES;
-    const idx = exercises.indexOf(exercise);
+    const allExercises = Exercises.EXERCISES;
+    const idx = allExercises.indexOf(exercise);
     if (idx >= 0 && items[idx]) items[idx].classList.add('active');
 
-    // Show exercise player
     $('exercise-player').style.display = 'block';
     $('exercise-title').textContent = exercise.name;
     $('exercise-description').textContent = exercise.description;
-    $('exercise-feedback').innerHTML = '<em>Click "Begin Exercise" to start. Make sure your microphone is on!</em>';
 
-    // Preview exercise notes on staff
+    // Show how-to instructions
+    const howToEl = $('exercise-how-to');
+    if (howToEl) howToEl.innerHTML = Guide.getHowTo(exercise.id);
+
+    $('exercise-feedback').innerHTML = '<p class="feedback-placeholder">Click "Begin Exercise" to start. Make sure your microphone is on first!</p>';
+
     const bpm = parseInt($('exercise-bpm').value);
-    // Determine starting note based on voice type
     const startMidi = getStartingMidi();
     const data = exercise.generator(startMidi, bpm);
 
@@ -517,16 +500,9 @@
   }
 
   function getStartingMidi() {
-    // Default starting note based on voice type
     const voiceStarts = {
-      soprano: 60,   // C4
-      mezzo: 57,     // A3
-      alto: 55,      // G3
-      countertenor: 57, // A3
-      tenor: 53,     // F3
-      baritone: 50,  // D3
-      bass: 45,      // A2
-      auto: 53       // Default to tenor range
+      soprano: 60, mezzo: 57, alto: 55, countertenor: 57,
+      tenor: 53, baritone: 50, bass: 45, auto: 53
     };
     return voiceStarts[state.voiceType] || 53;
   }
@@ -534,7 +510,7 @@
   function startExercise() {
     if (!selectedExercise) return;
     if (!state.micActive) {
-      alert('Please start the microphone first!');
+      Guide.addCoachMessage("You need to <strong>start the microphone first</strong> before doing exercises. Head to Train and click the microphone button, then come back.");
       return;
     }
 
@@ -545,9 +521,10 @@
 
     $('btn-exercise-start').disabled = true;
     $('btn-exercise-stop').disabled = false;
-    $('exercise-feedback').innerHTML = '<em>Singing... follow the highlighted notes!</em>';
+    $('exercise-feedback').innerHTML = '<p>Listen for the reference tone and try to match each note. The highlighted note on the staff is your current target. Watch the pitch meter — keep that needle centered!</p>';
 
-    // Start exercise visualization update loop
+    Guide.addCoachMessage(`Starting exercise: <strong>${selectedExercise.name}</strong>. A reference tone will play for each note. Match it with your voice. Take your time!`);
+
     updateExerciseDisplay();
   }
 
@@ -556,12 +533,10 @@
 
     const target = exerciseRunner.getCurrentTarget();
     if (!target) {
-      // Exercise complete
       stopExercise();
       return;
     }
 
-    // Update staff display
     const canvas = $('exercise-canvas');
     const ctx = canvas.getContext('2d');
     const bpm = parseInt($('exercise-bpm').value);
@@ -569,7 +544,6 @@
     const data = selectedExercise.generator(startMidi, bpm);
     Visualizations.drawExerciseStaff(ctx, data, target.noteIndex, canvas.width, canvas.height, state.refA4);
 
-    // Play reference tone for current target
     if (!target.isResting) {
       exerciseRunner.playReferenceTone(target.freq);
     } else {
@@ -586,50 +560,53 @@
     $('btn-exercise-stop').disabled = true;
 
     if (results) {
-      // Display results
       let feedbackHTML = `
-        <div style="margin-bottom: 12px;">
-          <strong>Grade: ${results.grade}</strong> | Accuracy: ${results.overallAccuracy}% | Avg Deviation: ${results.avgCentsDeviation} cents
+        <div style="margin-bottom: 14px;">
+          <strong style="font-size:1.2rem;">Grade: ${results.grade}</strong>
+          <span style="margin-left:16px;">Accuracy: <strong>${results.overallAccuracy}%</strong></span>
+          <span style="margin-left:16px;">Avg Deviation: <strong>${results.avgCentsDeviation} cents</strong></span>
         </div>
-        <div style="margin-bottom: 8px;">Completed: ${results.completedNotes}/${results.totalNotes} notes</div>
+        <div style="margin-bottom: 10px; color: var(--text-muted);">Completed: ${results.completedNotes}/${results.totalNotes} notes</div>
       `;
 
       if (results.feedback) {
-        feedbackHTML += '<div style="margin-top: 8px;">';
+        feedbackHTML += '<div>';
         for (const tip of results.feedback) {
-          feedbackHTML += `<p style="margin: 4px 0; color: #a29bfe;">• ${tip}</p>`;
+          feedbackHTML += `<p style="margin: 6px 0; color: var(--accent-light);">&#8226; ${tip}</p>`;
         }
         feedbackHTML += '</div>';
       }
 
       $('exercise-feedback').innerHTML = feedbackHTML;
 
-      // Save score
       if (selectedExercise) {
         await ProgressTracker.saveExerciseScore(selectedExercise.id, results);
+      }
+
+      // Check if this completes a curriculum lesson
+      const curriculum = await Guide.updateCurriculum();
+      const currentLesson = Guide.CURRICULUM[Math.min(curriculum.lessonIdx, Guide.CURRICULUM.length - 1)];
+      if (currentLesson && selectedExercise.id === currentLesson.exercise && results.overallAccuracy >= 50) {
+        await Guide.completeLesson();
       }
     }
   }
 
   // ===== Settings =====
   function setupSettings() {
-    // Input device selector
     loadInputDevices();
 
-    // Reference pitch
     $('setting-ref-pitch').addEventListener('change', (e) => {
       state.refA4 = parseInt(e.target.value) || 440;
       $('ref-pitch').value = state.refA4;
       ProgressTracker.saveSetting('refA4', state.refA4);
     });
 
-    // Noise gate
     $('setting-noise-gate').addEventListener('input', (e) => {
       state.noiseGateDb = parseInt(e.target.value);
       $('noise-gate-val').textContent = state.noiseGateDb + ' dB';
     });
 
-    // Voice type
     $$('.voice-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         $$('.voice-btn').forEach(b => b.classList.remove('active'));
@@ -639,23 +616,23 @@
       });
     });
 
-    // Data management
     $('btn-export-data').addEventListener('click', () => ProgressTracker.exportData());
     $('btn-clear-data').addEventListener('click', async () => {
       if (confirm('Are you sure you want to clear all progress data? This cannot be undone.')) {
         await ProgressTracker.clearAllData();
+        await ProgressTracker.saveSetting('xp', 0);
+        await ProgressTracker.saveSetting('currentLesson', 0);
         await updateDashboard();
-        alert('All data cleared.');
+        await Guide.updateCurriculum();
+        Guide.addCoachMessage("All data has been cleared. Starting fresh!");
       }
     });
 
-    // Load saved settings
     loadSettings();
   }
 
   async function loadInputDevices() {
     try {
-      // Need to request permission first to get device labels
       const devices = await AudioProcessor.getInputDevices();
       const select = $('setting-input-device');
       select.innerHTML = '';
@@ -665,9 +642,7 @@
         opt.textContent = device.label || `Microphone ${select.options.length + 1}`;
         select.appendChild(opt);
       }
-    } catch (e) {
-      // Will populate after mic access is granted
-    }
+    } catch (e) {}
   }
 
   async function loadSettings() {
@@ -705,12 +680,11 @@
 
   function showDailyTip() {
     const tip = Exercises.getDailyTip();
-    $('daily-tip').innerHTML = `<strong>${tip.title}</strong><p style="margin-top:6px;color:#8888aa;">${tip.text}</p>`;
+    $('daily-tip').innerHTML = `<strong>${tip.title}</strong><p style="margin-top:8px;color:var(--text-secondary);line-height:1.6;">${tip.text}</p>`;
   }
 
-  // ===== Progress View =====
+  // ===== Progress =====
   async function refreshProgress() {
-    // Progress chart
     const chartType = document.querySelector('.prog-tab.active')?.dataset.prog || 'accuracy';
     const data = await ProgressTracker.getProgressData(chartType);
     const canvas = $('progress-chart');
@@ -724,14 +698,9 @@
     };
 
     Visualizations.drawProgressChart(ctx, data, canvas.width, canvas.height, labels[chartType]);
-
-    // Range map
     await drawRangeMap();
-
-    // Session history
     await drawSessionHistory();
 
-    // Setup tab clicks
     $$('.prog-tab').forEach(tab => {
       tab.onclick = async () => {
         $$('.prog-tab').forEach(t => t.classList.remove('active'));
@@ -747,11 +716,10 @@
     container.innerHTML = '';
 
     if (!stats.lowestMidi || !stats.highestMidi) {
-      container.innerHTML = '<p style="color:#555577;text-align:center;padding:20px;">Complete a vocal session to map your range</p>';
+      container.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:24px;">Complete a vocal session to map your range. Try the Vocal Sirens exercise!</p>';
       return;
     }
 
-    // Show all notes from 2 below lowest to 2 above highest
     const lo = stats.lowestMidi - 2;
     const hi = stats.highestMidi + 2;
     const notes = PitchDetector.generateNoteRange(lo, hi, state.refA4);
@@ -767,7 +735,6 @@
       label.className = 'range-label';
       label.textContent = note.label;
       bar.appendChild(label);
-
       container.appendChild(bar);
     }
   }
@@ -778,7 +745,7 @@
     container.innerHTML = '';
 
     if (sessions.length === 0) {
-      container.innerHTML = '<p style="color:#555577;text-align:center;padding:20px;">No sessions yet</p>';
+      container.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:24px;">No sessions yet. Start your first training session from the Dashboard!</p>';
       return;
     }
 
@@ -796,26 +763,8 @@
           ${s.lowestNote && s.highestNote ? `<span class="session-stat"><strong>${s.lowestNote}-${s.highestNote}</strong> range</span>` : ''}
         </div>
       `;
-
       container.appendChild(entry);
     }
-  }
-
-  // ===== Mobile Navigation =====
-  // Add mobile nav if needed
-  if (window.innerWidth <= 900) {
-    const nav = document.querySelector('nav');
-    nav.style.display = 'flex';
-    nav.style.position = 'fixed';
-    nav.style.bottom = '0';
-    nav.style.left = '0';
-    nav.style.right = '0';
-    nav.style.background = 'var(--bg-secondary)';
-    nav.style.borderTop = '1px solid var(--border)';
-    nav.style.padding = '8px';
-    nav.style.justifyContent = 'space-around';
-    nav.style.zIndex = '100';
-    document.body.style.paddingBottom = '60px';
   }
 
   // ===== Start =====

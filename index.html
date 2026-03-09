@@ -4,22 +4,192 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VoxPerfect — AI Vocal Coach</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
 </head>
 <body>
+  <!-- ===== ONBOARDING OVERLAY ===== -->
+  <div id="onboarding-overlay" class="onboarding-overlay">
+    <div class="onboarding-backdrop"></div>
+    <div class="onboarding-modal">
+      <!-- Step 1: Welcome -->
+      <div class="onboard-step active" data-step="1">
+        <div class="onboard-icon">
+          <svg width="80" height="80" viewBox="0 0 80 80" fill="none">
+            <circle cx="40" cy="40" r="38" stroke="url(#g1)" stroke-width="2"/>
+            <path d="M40 20 C40 20 32 28 32 38 C32 48 40 52 40 52 C40 52 48 48 48 38 C48 28 40 20 40 20Z" fill="url(#g1)"/>
+            <rect x="38" y="52" width="4" height="10" rx="2" fill="url(#g1)"/>
+            <defs><linearGradient id="g1" x1="0" y1="0" x2="80" y2="80"><stop stop-color="#6c5ce7"/><stop offset="1" stop-color="#a29bfe"/></linearGradient></defs>
+          </svg>
+        </div>
+        <h1>Welcome to VoxPerfect</h1>
+        <p class="onboard-subtitle">Your AI-powered vocal coach that will guide you from wherever you are now to singing with perfect pitch, tone, and control.</p>
+        <div class="onboard-features">
+          <div class="onboard-feature">
+            <div class="feature-icon">&#127911;</div>
+            <div><strong>Real-Time Analysis</strong><br><span>See your pitch, tone, and vibrato analyzed live as you sing</span></div>
+          </div>
+          <div class="onboard-feature">
+            <div class="feature-icon">&#127919;</div>
+            <div><strong>Guided Exercises</strong><br><span>Step-by-step vocal exercises that adapt to your skill level</span></div>
+          </div>
+          <div class="onboard-feature">
+            <div class="feature-icon">&#128200;</div>
+            <div><strong>Track Your Progress</strong><br><span>Watch yourself improve day by day with detailed analytics</span></div>
+          </div>
+        </div>
+        <button class="btn-primary btn-large onboard-next" data-next="2">Let's Get Started</button>
+        <p class="onboard-note">100% free. Runs entirely in your browser. No account needed.</p>
+      </div>
+
+      <!-- Step 2: Microphone -->
+      <div class="onboard-step" data-step="2">
+        <div class="onboard-icon">
+          <svg width="80" height="80" viewBox="0 0 80 80" fill="none">
+            <circle cx="40" cy="40" r="38" stroke="#2a2a4a" stroke-width="2"/>
+            <rect x="32" y="18" width="16" height="28" rx="8" stroke="url(#g1)" stroke-width="2.5" fill="none"/>
+            <path d="M26 40 C26 52 32 58 40 58 C48 58 54 52 54 40" stroke="url(#g1)" stroke-width="2.5" fill="none"/>
+            <line x1="40" y1="58" x2="40" y2="66" stroke="url(#g1)" stroke-width="2.5"/>
+            <line x1="32" y1="66" x2="48" y2="66" stroke="url(#g1)" stroke-width="2.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>Allow Microphone Access</h2>
+        <p class="onboard-subtitle">VoxPerfect needs your microphone to hear you sing and give you real-time feedback. Your audio is never recorded or sent anywhere — everything happens locally in your browser.</p>
+        <div class="onboard-mic-test">
+          <div class="mic-test-bar"><div id="onboard-mic-level" class="mic-test-fill"></div></div>
+          <p id="onboard-mic-status" class="mic-status">Click below to enable your microphone</p>
+        </div>
+        <button id="onboard-mic-btn" class="btn-primary btn-large">Enable Microphone</button>
+        <div class="onboard-nav-row">
+          <button class="btn-ghost onboard-back" data-back="1">Back</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Voice Type -->
+      <div class="onboard-step" data-step="3">
+        <h2>What's Your Voice Type?</h2>
+        <p class="onboard-subtitle">This helps us pick the right starting notes for your exercises. Don't worry if you're unsure — pick "Auto-Detect" and we'll figure it out together.</p>
+        <div class="onboard-voice-grid">
+          <button class="voice-choice" data-type="soprano"><strong>Soprano</strong><span>C4 - C6</span></button>
+          <button class="voice-choice" data-type="mezzo"><strong>Mezzo-Soprano</strong><span>A3 - A5</span></button>
+          <button class="voice-choice" data-type="alto"><strong>Alto</strong><span>F3 - F5</span></button>
+          <button class="voice-choice" data-type="countertenor"><strong>Countertenor</strong><span>A3 - A5</span></button>
+          <button class="voice-choice" data-type="tenor"><strong>Tenor</strong><span>C3 - C5</span></button>
+          <button class="voice-choice" data-type="baritone"><strong>Baritone</strong><span>A2 - A4</span></button>
+          <button class="voice-choice" data-type="bass"><strong>Bass</strong><span>E2 - E4</span></button>
+          <button class="voice-choice selected" data-type="auto"><strong>Auto-Detect</strong><span>We'll find out</span></button>
+        </div>
+        <div class="onboard-nav-row">
+          <button class="btn-ghost onboard-back" data-back="2">Back</button>
+          <button class="btn-primary onboard-next" data-next="4">Continue</button>
+        </div>
+      </div>
+
+      <!-- Step 4: How It Works -->
+      <div class="onboard-step" data-step="4">
+        <h2>How VoxPerfect Works</h2>
+        <p class="onboard-subtitle">Here's your path to becoming a great singer:</p>
+        <div class="onboard-path">
+          <div class="path-step">
+            <div class="path-number">1</div>
+            <div class="path-content">
+              <strong>Discover Your Voice</strong>
+              <p>We'll test your current range, pitch accuracy, and tone quality</p>
+            </div>
+          </div>
+          <div class="path-connector"></div>
+          <div class="path-step">
+            <div class="path-number">2</div>
+            <div class="path-content">
+              <strong>Follow Daily Exercises</strong>
+              <p>AI-selected exercises targeting your specific weaknesses, starting easy and building up</p>
+            </div>
+          </div>
+          <div class="path-connector"></div>
+          <div class="path-step">
+            <div class="path-number">3</div>
+            <div class="path-content">
+              <strong>Get Real-Time Coaching</strong>
+              <p>Your AI coach watches every note and gives instant tips to improve</p>
+            </div>
+          </div>
+          <div class="path-connector"></div>
+          <div class="path-step">
+            <div class="path-number">4</div>
+            <div class="path-content">
+              <strong>Level Up</strong>
+              <p>As you improve, unlock harder exercises and watch your scores climb</p>
+            </div>
+          </div>
+        </div>
+        <div class="onboard-nav-row">
+          <button class="btn-ghost onboard-back" data-back="3">Back</button>
+          <button id="onboard-finish" class="btn-primary btn-large">Start My First Session</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== MAIN APP ===== -->
   <div id="app">
     <!-- Top Bar -->
     <header id="top-bar">
-      <div class="logo">VoxPerfect</div>
+      <div class="logo-group">
+        <div class="logo">VoxPerfect</div>
+        <span class="logo-badge">AI Coach</span>
+      </div>
       <nav>
-        <button class="nav-btn active" data-view="dashboard">Dashboard</button>
-        <button class="nav-btn" data-view="train">Train</button>
-        <button class="nav-btn" data-view="exercises">Exercises</button>
-        <button class="nav-btn" data-view="progress">Progress</button>
-        <button class="nav-btn" data-view="settings">Settings</button>
+        <button class="nav-btn active" data-view="dashboard">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Dashboard</span>
+        </button>
+        <button class="nav-btn" data-view="train">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          <span>Train</span>
+        </button>
+        <button class="nav-btn" data-view="exercises">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>Exercises</span>
+        </button>
+        <button class="nav-btn" data-view="progress">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22,12 18,12 15,21 9,3 6,12 2,12"/></svg>
+          <span>Progress</span>
+        </button>
+        <button class="nav-btn" data-view="settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>
+          <span>Settings</span>
+        </button>
       </nav>
     </header>
+
+    <!-- AI Coach Panel — persistent floating coach -->
+    <div id="coach-panel" class="coach-panel">
+      <div class="coach-header">
+        <div class="coach-avatar">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+            <circle cx="14" cy="14" r="13" fill="url(#cg)" />
+            <path d="M14 7C14 7 10 11 10 15C10 19 14 21 14 21C14 21 18 19 18 15C18 11 14 7 14 7Z" fill="white" opacity="0.9"/>
+            <defs><linearGradient id="cg" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#6c5ce7"/><stop offset="1" stop-color="#a29bfe"/></linearGradient></defs>
+          </svg>
+        </div>
+        <span class="coach-name">AI Coach</span>
+        <button id="coach-toggle" class="coach-minimize" title="Minimize">&#x2212;</button>
+      </div>
+      <div id="coach-messages" class="coach-messages">
+        <div class="coach-msg">
+          <p>Welcome! I'm your AI vocal coach. I'll guide you through every step. Let's start by warming up your voice — head to <strong>Train</strong> and hit the microphone button.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tooltip System -->
+    <div id="tooltip" class="tooltip" style="display:none;">
+      <div class="tooltip-content"></div>
+      <div class="tooltip-arrow"></div>
+    </div>
 
     <!-- Main Content Area -->
     <main id="main-content">
@@ -28,32 +198,62 @@
       <section id="view-dashboard" class="view active">
         <div class="dashboard-grid">
           <div class="card hero-card">
-            <h1>Welcome to VoxPerfect</h1>
-            <p>The most advanced AI vocal coach in your browser. No downloads, no subscriptions.</p>
-            <button id="btn-start-session" class="btn-primary btn-large">Start Vocal Session</button>
+            <div class="hero-glow"></div>
+            <h1>Your Vocal Journey</h1>
+            <p>Every great singer started exactly where you are. Let's train together.</p>
+            <button id="btn-start-session" class="btn-primary btn-large pulse-glow">Begin Training Session</button>
           </div>
-          <div class="card stat-card">
+
+          <!-- Level / Curriculum Card -->
+          <div class="card curriculum-card">
+            <div class="curriculum-header">
+              <div>
+                <h3>Your Level</h3>
+                <div id="user-level" class="level-badge">Beginner</div>
+              </div>
+              <div class="level-xp">
+                <div class="xp-bar"><div id="xp-fill" class="xp-fill" style="width:0%"></div></div>
+                <span id="xp-label" class="xp-label">0 / 100 XP</span>
+              </div>
+            </div>
+            <div id="next-lesson" class="next-lesson">
+              <div class="next-lesson-label">NEXT LESSON</div>
+              <div class="next-lesson-title" id="next-lesson-title">Vocal Range Discovery</div>
+              <div class="next-lesson-desc" id="next-lesson-desc">Let's find out how high and low you can sing comfortably</div>
+              <button id="btn-next-lesson" class="btn-primary btn-small">Start Lesson</button>
+            </div>
+          </div>
+
+          <div class="card stat-card" data-tip="Your complete vocal range from lowest to highest note detected across all sessions">
+            <div class="stat-icon">&#127925;</div>
             <h3>Vocal Range</h3>
             <div id="stat-range" class="stat-value">--</div>
-            <div id="stat-range-notes" class="stat-sub">Tap "Train" to discover</div>
+            <div id="stat-range-notes" class="stat-sub">Start training to discover</div>
           </div>
-          <div class="card stat-card">
+          <div class="card stat-card" data-tip="How close your notes are to perfect pitch. 100% means dead-on. Anything above 80% is considered very good.">
+            <div class="stat-icon">&#127919;</div>
             <h3>Pitch Accuracy</h3>
             <div id="stat-accuracy" class="stat-value">--</div>
-            <div class="stat-sub">Average cents deviation</div>
+            <div class="stat-sub">Hit the bullseye</div>
           </div>
-          <div class="card stat-card">
+          <div class="card stat-card" data-tip="How many training sessions you've completed. Consistency is key — even 10 minutes a day makes a huge difference.">
+            <div class="stat-icon">&#127897;</div>
             <h3>Sessions</h3>
             <div id="stat-sessions" class="stat-value">0</div>
-            <div class="stat-sub">Total training sessions</div>
+            <div class="stat-sub">Total completed</div>
           </div>
-          <div class="card stat-card">
+          <div class="card stat-card" data-tip="Consecutive days you've practiced. Try to practice daily, even if it's just 5 minutes!">
+            <div class="stat-icon">&#128293;</div>
             <h3>Streak</h3>
             <div id="stat-streak" class="stat-value">0 days</div>
-            <div class="stat-sub">Keep practicing daily!</div>
+            <div class="stat-sub">Keep the fire going!</div>
           </div>
+
           <div class="card tips-card">
-            <h3>Today's Focus</h3>
+            <div class="tips-header">
+              <h3>Daily Coaching Tip</h3>
+              <span class="tips-badge">PRO TIP</span>
+            </div>
             <div id="daily-tip"></div>
           </div>
         </div>
@@ -61,43 +261,73 @@
 
       <!-- ===== TRAINING VIEW ===== -->
       <section id="view-train" class="view">
+        <!-- First-time guide overlay for training -->
+        <div id="train-guide" class="train-guide" style="display:none;">
+          <div class="guide-card">
+            <h3>How Training Mode Works</h3>
+            <div class="guide-steps">
+              <div class="guide-step">
+                <div class="guide-num">1</div>
+                <div><strong>Click "Start Microphone"</strong> below to let VoxPerfect hear you</div>
+              </div>
+              <div class="guide-step">
+                <div class="guide-num">2</div>
+                <div><strong>Sing any note</strong> — you'll see it detected in real-time above</div>
+              </div>
+              <div class="guide-step">
+                <div class="guide-num">3</div>
+                <div><strong>Watch the pitch meter</strong> — green center = perfect pitch. Try to keep the needle centered!</div>
+              </div>
+              <div class="guide-step">
+                <div class="guide-num">4</div>
+                <div><strong>Check your metrics</strong> below — volume, vibrato, tone clarity, and more update live</div>
+              </div>
+            </div>
+            <button id="dismiss-train-guide" class="btn-primary">Got It, Let's Go!</button>
+          </div>
+        </div>
+
         <div class="train-layout">
           <!-- Pitch Display -->
           <div class="card pitch-display-card">
             <div class="pitch-header">
-              <div>
+              <div class="pitch-note-group">
                 <span id="current-note" class="note-display">--</span>
                 <span id="current-octave" class="octave-display"></span>
               </div>
-              <div id="cents-display" class="cents-display">
+              <div id="cents-display" class="cents-display" data-tip="Cents show how far you are from perfect pitch. 0 = perfect. Negative = flat (too low). Positive = sharp (too high). Stay within +/- 10 for great accuracy.">
                 <span id="cents-value">0</span>
                 <span class="cents-label">cents</span>
               </div>
-              <div id="freq-display" class="freq-display">-- Hz</div>
+              <div id="freq-display" class="freq-display" data-tip="The exact frequency of your voice in Hertz (Hz). For reference, middle A is 440 Hz.">-- Hz</div>
             </div>
-            <div class="pitch-meter-container">
+            <div class="pitch-meter-container" data-tip="The pitch meter shows if you're sharp (right/red) or flat (left/teal). The white center line is perfect pitch. Try to keep the moving needle on the center line!">
               <div class="pitch-meter-labels">
-                <span>-50¢</span><span>Sharp/Flat</span><span>+50¢</span>
+                <span>Flat (too low)</span><span>Perfect</span><span>Sharp (too high)</span>
               </div>
               <div class="pitch-meter">
                 <div class="pitch-meter-center"></div>
                 <div id="pitch-needle" class="pitch-needle"></div>
               </div>
             </div>
-            <div class="accuracy-ring-container">
+            <div class="accuracy-ring-container" data-tip="Your rolling pitch accuracy percentage. This averages your last few seconds of singing. 90%+ is excellent, 80%+ is good, 70%+ needs practice.">
               <canvas id="accuracy-ring" width="200" height="200"></canvas>
               <div id="accuracy-percent" class="accuracy-text">--%</div>
+              <div class="accuracy-label">Accuracy</div>
             </div>
           </div>
 
           <!-- Visualizations -->
           <div class="card viz-card">
-            <div class="viz-tabs">
-              <button class="viz-tab active" data-viz="waveform">Waveform</button>
-              <button class="viz-tab" data-viz="spectrogram">Spectrogram</button>
-              <button class="viz-tab" data-viz="pitch-history">Pitch History</button>
-              <button class="viz-tab" data-viz="harmonics">Harmonics</button>
-              <button class="viz-tab" data-viz="formants">Formants</button>
+            <div class="viz-header">
+              <h3>Live Visualization</h3>
+              <div class="viz-tabs">
+                <button class="viz-tab active" data-viz="waveform" data-tip="Shows the raw waveform of your voice — the shape of your sound wave in real time.">Waveform</button>
+                <button class="viz-tab" data-viz="spectrogram" data-tip="A scrolling display showing all frequencies in your voice over time. Brighter = louder. The green line is your pitch, red dots are formants (vowel resonances).">Spectrogram</button>
+                <button class="viz-tab" data-viz="pitch-history" data-tip="A timeline of your pitch. Green = on target, red = sharp, teal = flat. Great for seeing pitch drift over time.">Pitch History</button>
+                <button class="viz-tab" data-viz="harmonics" data-tip="Shows the overtones in your voice. More and stronger harmonics = richer, more resonant tone. HNR measures clarity.">Harmonics</button>
+                <button class="viz-tab" data-viz="formants" data-tip="Maps your vowel sounds in real time. The red dot shows where your voice sits in the vowel space (like a phonetics chart). Great for improving vowel clarity.">Formants</button>
+              </div>
             </div>
             <canvas id="viz-canvas" width="900" height="300"></canvas>
           </div>
@@ -105,33 +335,34 @@
           <!-- Vocal Metrics Panel -->
           <div class="card metrics-card">
             <h3>Live Vocal Metrics</h3>
+            <p class="metrics-subtitle">These update in real-time as you sing. Hover any metric for an explanation.</p>
             <div class="metrics-grid">
-              <div class="metric">
+              <div class="metric" data-tip="How loud you're singing in decibels. Normal speaking is about -30 dB. Singing is usually -20 to -5 dB. Try to keep it consistent.">
                 <label>Volume (dB)</label>
                 <div class="meter-bar"><div id="meter-volume" class="meter-fill"></div></div>
                 <span id="val-volume">--</span>
               </div>
-              <div class="metric">
+              <div class="metric" data-tip="How fast your vibrato oscillates. Good vibrato is 5-7 Hz. Below 4 Hz sounds like wobble, above 8 Hz sounds nervous. 0 Hz means no vibrato detected.">
                 <label>Vibrato Rate</label>
                 <div class="meter-bar"><div id="meter-vibrato-rate" class="meter-fill vibrato"></div></div>
                 <span id="val-vibrato-rate">-- Hz</span>
               </div>
-              <div class="metric">
+              <div class="metric" data-tip="How wide your vibrato pitch swing is in cents. Good vibrato is 30-80 cents. Too wide (100+) sounds wobbly. Too narrow (<20) sounds tight.">
                 <label>Vibrato Extent</label>
                 <div class="meter-bar"><div id="meter-vibrato-extent" class="meter-fill vibrato"></div></div>
                 <span id="val-vibrato-extent">-- cents</span>
               </div>
-              <div class="metric">
+              <div class="metric" data-tip="How clear and focused your tone is, based on your Harmonic-to-Noise Ratio (HNR). Higher = cleaner, less breathy. 80%+ is excellent.">
                 <label>Tone Clarity</label>
                 <div class="meter-bar"><div id="meter-clarity" class="meter-fill clarity"></div></div>
                 <span id="val-clarity">--%</span>
               </div>
-              <div class="metric">
+              <div class="metric" data-tip="How steady and supported your airflow is. Good breath support means consistent volume and pitch. 'Excellent' means very steady air.">
                 <label>Breath Support</label>
                 <div class="meter-bar"><div id="meter-breath" class="meter-fill breath"></div></div>
                 <span id="val-breath">--</span>
               </div>
-              <div class="metric">
+              <div class="metric" data-tip="How rich and complex your tone is based on overtones. Higher = fuller, more resonant voice. Think of it as vocal 'warmth' and 'body'.">
                 <label>Harmonics Richness</label>
                 <div class="meter-bar"><div id="meter-harmonics" class="meter-fill harmonics"></div></div>
                 <span id="val-harmonics">--%</span>
@@ -142,14 +373,14 @@
           <!-- Controls -->
           <div class="card controls-card">
             <div class="control-row">
-              <button id="btn-mic-toggle" class="btn-primary">Start Microphone</button>
-              <button id="btn-record" class="btn-secondary" disabled>Record</button>
-              <button id="btn-play-ref" class="btn-secondary">Reference Tone</button>
+              <button id="btn-mic-toggle" class="btn-primary pulse-glow">Start Microphone</button>
+              <button id="btn-record" class="btn-secondary" disabled>Record Session</button>
+              <button id="btn-play-ref" class="btn-secondary">Play Reference Tone</button>
             </div>
             <div class="control-row">
               <label>Target Note:
                 <select id="target-note">
-                  <option value="">Free Pitch</option>
+                  <option value="">Free Pitch (sing anything)</option>
                 </select>
               </label>
               <label>Reference Pitch:
@@ -162,15 +393,18 @@
 
       <!-- ===== EXERCISES VIEW ===== -->
       <section id="view-exercises" class="view">
+        <div class="exercises-header-card card">
+          <h2>Vocal Exercises</h2>
+          <p class="subtitle">Structured exercises to systematically improve every aspect of your voice. Start with beginner exercises and work your way up. Your AI coach will recommend what to focus on based on your performance.</p>
+        </div>
         <div class="exercises-layout">
           <div class="card exercise-list-card">
-            <h2>Vocal Exercises</h2>
-            <p class="subtitle">AI-selected based on your weaknesses</p>
             <div id="exercise-categories"></div>
           </div>
           <div class="card exercise-player-card" id="exercise-player" style="display:none;">
             <h3 id="exercise-title"></h3>
-            <p id="exercise-description"></p>
+            <p id="exercise-description" class="exercise-desc"></p>
+            <div class="exercise-how-to" id="exercise-how-to"></div>
             <div class="exercise-staff">
               <canvas id="exercise-canvas" width="900" height="250"></canvas>
             </div>
@@ -178,10 +412,12 @@
               <button id="btn-exercise-start" class="btn-primary">Begin Exercise</button>
               <button id="btn-exercise-stop" class="btn-secondary" disabled>Stop</button>
               <div class="exercise-tempo">
-                <label>BPM: <input type="range" id="exercise-bpm" min="40" max="200" value="80"><span id="exercise-bpm-val">80</span></label>
+                <label>Speed: <input type="range" id="exercise-bpm" min="40" max="200" value="80"><span id="exercise-bpm-val">80</span> BPM</label>
               </div>
             </div>
-            <div id="exercise-feedback" class="exercise-feedback"></div>
+            <div id="exercise-feedback" class="exercise-feedback">
+              <p class="feedback-placeholder">Select an exercise from the list and click "Begin Exercise" to start. Make sure your microphone is on first!</p>
+            </div>
           </div>
         </div>
       </section>
@@ -191,6 +427,7 @@
         <div class="progress-layout">
           <div class="card">
             <h2>Your Vocal Progress</h2>
+            <p class="progress-subtitle">Track your improvement over time. Each session adds data points. The more you train, the more detailed your analytics become.</p>
             <div class="progress-tabs">
               <button class="prog-tab active" data-prog="range">Range</button>
               <button class="prog-tab" data-prog="accuracy">Accuracy</button>
@@ -201,6 +438,7 @@
           </div>
           <div class="card">
             <h3>Vocal Range Map</h3>
+            <p class="range-map-subtitle">Every note you've hit is shown below. Brighter bars are in your comfortable range.</p>
             <div id="range-map" class="range-map"></div>
           </div>
           <div class="card">
@@ -226,9 +464,11 @@
               <label>Noise Gate Threshold:
                 <input type="range" id="setting-noise-gate" min="-80" max="-20" value="-45"> <span id="noise-gate-val">-45 dB</span>
               </label>
+              <p class="setting-hint">The noise gate filters out background noise. Lower it if your voice isn't being detected. Raise it if it picks up too much background noise.</p>
             </div>
             <div class="setting-group">
               <h3>Voice Type</h3>
+              <p class="setting-hint">Your voice type determines which notes exercises start on. Pick the one that fits your natural range, or choose Auto-Detect.</p>
               <div class="voice-type-selector">
                 <button class="voice-btn" data-type="soprano">Soprano</button>
                 <button class="voice-btn" data-type="mezzo">Mezzo-Soprano</button>
@@ -249,6 +489,7 @@
             <div class="setting-group">
               <h3>Data</h3>
               <button id="btn-export-data" class="btn-secondary">Export Progress Data</button>
+              <button id="btn-reset-onboarding" class="btn-secondary">Replay Welcome Tour</button>
               <button id="btn-clear-data" class="btn-danger">Clear All Data</button>
             </div>
           </div>
@@ -257,13 +498,13 @@
     </main>
   </div>
 
-  <!-- Audio Worklet for pitch detection runs in separate thread -->
   <script src="src/audio-processor.js"></script>
   <script src="src/pitch-detection.js"></script>
   <script src="src/vocal-analysis.js"></script>
   <script src="src/exercises.js"></script>
   <script src="src/visualizations.js"></script>
   <script src="src/progress-tracker.js"></script>
+  <script src="src/guide.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>
