@@ -1,0 +1,10 @@
+[package]
+name = "onda-film"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+onda-core = { path = "../onda-core" }
+wgpu = { workspace = true, features = ["vulkan", "dx12", "metal"] }
+pollster = "0.4"
+png = "0.17"

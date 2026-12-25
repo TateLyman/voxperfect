@@ -1,0 +1,13 @@
+[package]
+name = "onda-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
+fontdue = "0.9"
+
+[dev-dependencies]
+naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out", "hlsl-out", "msl-out"] }
