@@ -22,8 +22,8 @@ struct VIn {
 };
 struct VOut {
     @builtin(position) clip: vec4f,
-    @location(0) world: vec3f,
-    @location(1) nrm: vec3f,
+    @location(0) @interpolate(perspective, centroid) world: vec3f,
+    @location(1) @interpolate(perspective, centroid) nrm: vec3f,
     @location(2) rest: vec3f,
     @location(3) occ: f32,
     @location(4) @interpolate(flat) slot: u32,
@@ -131,9 +131,16 @@ fn led(rest: vec3f) -> f32 {
 }
 
 fn surface(i: VOut, near: bool, px: vec2f) -> vec3f {
-    let m = material(i.slot);
+    var m = material(i.slot);
     let v = normalize(f.eye.xyz - i.world);
     var n = normalize(i.nrm);
+    // where the surface turns faster than the pixels can follow, highlights spread out
+    // instead of sparkling
+    let turnx = dpdx(n);
+    let turny = dpdy(n);
+    let fast = min(dot(turnx, turnx) + dot(turny, turny), 1.0);
+    m.rough = min(sqrt(m.rough * m.rough + fast * 0.30), 0.75);
+    let coat_rough = min(sqrt(0.0016 + fast * 0.30), 0.75);
     let nv0 = dot(n, v);
     if (nv0 < 0.02) { n = normalize(n + v * (0.02 - nv0)); }
     let nv = clamp(dot(n, v), 0.0, 1.0);
@@ -149,7 +156,7 @@ fn surface(i: VOut, near: bool, px: vec2f) -> vec3f {
     var spec = env(i.world, r, m.rough) * mix(0.30, 1.0, spec_occ);
     if (m.coat > 0.0) {
         let cf = 0.04 + 0.96 * shine;
-        spec = mix(spec, spec * (1.0 - cf) + env(i.world, r, 0.04) * cf / max(luma(fr), 0.04), m.coat);
+        spec = mix(spec, spec * (1.0 - cf) + env(i.world, r, coat_rough) * cf / max(luma(fr), 0.04), m.coat);
     }
 
     var body = vec3f(0.0);
@@ -194,7 +201,7 @@ fn surface(i: VOut, near: bool, px: vec2f) -> vec3f {
             let raw = h.xy / h.w * vec2f(0.5, -0.5) + 0.5;
             let uv = 1.0 - abs(1.0 - abs(raw));   // mirror at the frame edge
             var c = vec3f(0.0);
-            if (near) { c = textureSampleLevel(scene_tex, samp, uv, max(m.rough * 7.0, 0.55)).rgb; }
+            if (near) { c = textureSampleLevel(scene_tex, samp, uv, max(min(m.rough, 0.35) * 7.0, 0.55)).rgb; }
             else if (f.scene.x < 1.5 && f.scene.x > 0.5) { c = vec3f(0.60) * (1.0 - 0.94 * wall_type(q + o * ((f.wall.z - q.z) / min(o.z, -0.1)))); }
             else { c = env(i.world, o, max(m.rough, 0.05)); }
             // panels seen through the glass
