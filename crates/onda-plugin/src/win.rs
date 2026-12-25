@@ -10,7 +10,7 @@ use onda_core::lettering::Type;
 use onda_core::show::{Show, HEIGHT};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::*;
+use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::{w, Interface, BOOL, PCWSTR};
@@ -20,7 +20,6 @@ use windows::Win32::System::{Com::*, LibraryLoader::*, Threading::*};
 use windows::Win32::UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*};
 
 const WM_ACTS: u32 = WM_APP + 1;
-const WM_HOLD: u32 = WM_APP + 2;
 pub const STEPS: i32 = 66;
 
 fn hwnd(v: isize) -> HWND { HWND(v as *mut _) }
@@ -30,10 +29,14 @@ fn raw(h: HWND) -> isize { h.0 as isize }
 pub struct Shell {
     pub bus: Arc<Bus>,
     pub handler: RefCell<Option<vst3::ComPtr<vst3::Steinberg::Vst::IComponentHandler>>>,
-    thread: RefCell<Option<std::thread::JoinHandle<()>>>,
+    thread: RefCell<Option<(std::thread::JoinHandle<()>, Arc<AtomicBool>)>>,
     pump: Cell<HWND>,
     desk: Cell<HWND>,
     by_hand: Cell<bool>,
+    /// Closed windows that wait, hidden, until nothing draws into them.
+    graves: RefCell<Vec<HWND>>,
+    place: Cell<RECT>,
+    shown: Cell<bool>,
     drag: Cell<Option<(i32, i32, f64, f64)>>,
 }
 // Only ever touched from the host's window thread; the pieces shared with others live in `Bus`.
@@ -64,7 +67,7 @@ pub fn system_scale() -> f32 { unsafe { (GetDpiForSystem() as f32 / 96.0).clamp(
 
 impl Shell {
     pub fn new(bus: Arc<Bus>) -> Shell {
-        Shell { bus, handler: RefCell::new(None), thread: RefCell::new(None), pump: Cell::new(HWND::default()), desk: Cell::new(HWND::default()), by_hand: Cell::new(false), drag: Cell::new(None) }
+        Shell { bus, handler: RefCell::new(None), thread: RefCell::new(None), pump: Cell::new(HWND::default()), desk: Cell::new(HWND::default()), by_hand: Cell::new(false), graves: RefCell::new(vec![]), place: Cell::new(RECT::default()), shown: Cell::new(true), drag: Cell::new(None) }
     }
 
     /// Everything that must happen on the window thread goes through this hidden window.
@@ -85,22 +88,71 @@ impl Shell {
         unsafe {
             let p = self.pump.replace(HWND::default());
             self.bus.pump.store(0, Release);
-            if !p.is_invalid() { let _ = KillTimer(Some(p), 1); let _ = DestroyWindow(p); }
+            if !p.is_invalid() { let _ = KillTimer(Some(p), 1); let _ = KillTimer(Some(p), 2); let _ = DestroyWindow(p); }
         }
         self.leave();
-        self.bus.quit.store(true, Release);
-        if let Some(t) = self.thread.borrow_mut().take() { t.thread().unpark(); let _ = t.join(); }
-        self.bus.quit.store(false, Release);
+        self.bus.editor.close();
         *self.handler.borrow_mut() = None;
+        let Some((t, quit)) = self.thread.borrow_mut().take() else { return };
+        quit.store(true, Release);
+        t.thread().unpark();
+        let from = Instant::now();
+        // a film that is being saved is worth waiting for; a slow frame is not
+        while !t.is_finished() && from.elapsed() < Duration::from_millis(if self.bus.filming.load(Acquire) { 9000 } else { 700 }) { std::thread::sleep(Duration::from_millis(4)) }
+        if t.is_finished() {
+            let _ = t.join();
+            self.bury();
+        } else {
+            // it ends by itself, but the module has to stay in memory for it
+            crate::log("still drawing, staying loaded");
+            let mut m = HMODULE::default();
+            unsafe { let _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, PCWSTR(module as *const () as *const u16), &mut m); }
+        }
     }
 
     pub fn draw(&self) {
         let mut t = self.thread.borrow_mut();
-        if t.as_ref().is_none_or(|t| t.is_finished()) {
-            let bus = self.bus.clone();
-            *t = std::thread::Builder::new().name("onda".into()).spawn(move || render_thread(bus)).ok();
+        if t.as_ref().is_none_or(|t| t.0.is_finished()) {
+            let (bus, quit) = (self.bus.clone(), Arc::new(AtomicBool::new(false)));
+            let q = quit.clone();
+            *t = std::thread::Builder::new().name("onda".into()).spawn(move || render_thread(bus, q)).ok().map(|t| (t, quit));
         }
-        if let Some(t) = t.as_ref() { t.thread().unpark() }
+        if let Some((t, _)) = t.as_ref() { t.thread().unpark() }
+    }
+
+    /// Takes a window off the screen now and destroys it once the drawing thread has let go.
+    fn retire(&self, h: HWND) {
+        unsafe {
+            let _ = ShowWindow(h, SW_HIDE);
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CHILD.0 != 0 { let _ = SetParent(h, Some(HWND_MESSAGE)); }
+        }
+        self.graves.borrow_mut().push(h);
+        self.bury();
+    }
+    fn bury(&self) {
+        self.graves.borrow_mut().retain(|&h| {
+            if self.bus.editor.busy(raw(h)) || self.bus.desk.busy(raw(h)) { return true }
+            unsafe { let _ = DestroyWindow(h); }
+            false
+        });
+    }
+
+    /// Keeps the glass on the DAW and makes it touchable while Alt is held over her. On this
+    /// thread, so it stays exact when the graphics card is busy.
+    fn follow(&self) {
+        let (h, daw) = (self.desk.get(), hwnd(self.bus.daw.load(Acquire)));
+        if h.is_invalid() || daw.is_invalid() { return }
+        unsafe {
+            let show = !IsIconic(daw).as_bool() && IsWindowVisible(daw).as_bool();
+            if self.shown.replace(show) != show { let _ = ShowWindow(h, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }); }
+            let Some(f) = frame_of(daw).filter(|_| show) else { return };
+            if self.place.replace(f) != f { let _ = SetWindowPos(h, None, f.left, f.top, f.right - f.left, f.bottom - f.top, SWP_NOACTIVATE | SWP_NOZORDER); }
+            let hold = self.drag.get().is_some() || over_her(&lock(&self.bus.settings), &f, raw(daw));
+            let (ex, t) = (GetWindowLongPtrW(h, GWL_EXSTYLE), WS_EX_TRANSPARENT.0 as isize);
+            let want = if hold { ex & !t } else { ex | t };
+            if want != ex { SetWindowLongPtrW(h, GWL_EXSTYLE, want); }
+        }
     }
 
     fn tick(&self) {
@@ -124,6 +176,7 @@ impl Shell {
             _ => {}
         }
         if on { self.draw() }
+        self.bury();
         self.report();
     }
 
@@ -140,7 +193,10 @@ impl Shell {
             if !slow { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); }
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             self.desk.set(h);
+            self.place.set(RECT::default());
+            self.shown.set(true);
             self.bus.desk.open(raw(h));
+            SetTimer(Some(self.pump.get()), 2, 15, None);
         }
         self.draw();
     }
@@ -150,7 +206,8 @@ impl Shell {
         self.bus.desk.close();
         self.bus.carried.store(false, Release);
         self.drag.set(None);
-        unsafe { let _ = DestroyWindow(h); }
+        unsafe { let _ = KillTimer(Some(self.pump.get()), 2); }
+        self.retire(h);
     }
 
     /// Tells the host about edits made in the window or by dragging her.
@@ -186,7 +243,7 @@ impl Shell {
     }
     pub fn close_view(&self, view: isize) {
         self.bus.editor.close();
-        unsafe { let _ = DestroyWindow(hwnd(view)); }
+        self.retire(hwnd(view));
     }
     pub fn size_view(&self, view: isize, w: i32, h: i32) {
         self.bus.size.store((w.max(1) as u64) << 32 | h.max(1) as u64, Release);
@@ -202,7 +259,7 @@ impl Shell {
 unsafe extern "system" fn pump_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(s) = shell_of(h) {
         match m {
-            WM_TIMER => { s.tick(); return LRESULT(0) }
+            WM_TIMER => { if wp.0 == 2 { s.follow() } else { s.tick() } return LRESULT(0) }
             WM_ACTS => { s.report(); return LRESULT(0) }
             _ => {}
         }
@@ -259,14 +316,6 @@ unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     let Some(s) = shell_of(h) else { return DefWindowProcW(h, m, wp, lp) };
     let b = &s.bus;
     match m {
-        // touchable only while Alt is held over her; otherwise every click goes to the DAW
-        WM_HOLD => {
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            let t = WS_EX_TRANSPARENT.0 as isize;
-            let want = if wp.0 != 0 { ex & !t } else { ex | t };
-            if want != ex { SetWindowLongPtrW(h, GWL_EXSTYLE, want); }
-            return LRESULT(0);
-        }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_SETCURSOR => { if let Ok(c) = LoadCursorW(None, IDC_SIZEALL) { SetCursor(Some(c)); } return LRESULT(1) }
         WM_LBUTTONDOWN => {
@@ -394,7 +443,7 @@ enum Skin {
 enum Shown { Card(wgpu::SurfaceTexture, wgpu::TextureView), Hand(wgpu::TextureView) }
 impl Shown { fn view(&self) -> &wgpu::TextureView { match self { Shown::Card(_, v) | Shown::Hand(v) => v } } }
 
-struct Gpu { inst: wgpu::Instance, adapter: wgpu::Adapter, dx: bool, booth: Booth }
+struct Gpu { bad: Arc<AtomicBool>, soft: bool, inst: wgpu::Instance, adapter: wgpu::Adapter, dx: bool, booth: Booth }
 
 fn open_gpu(rate: f32) -> Result<Gpu, String> {
     let force = std::env::var("ONDA_BACKEND").unwrap_or_default();
@@ -413,13 +462,16 @@ fn open_gpu(rate: f32) -> Result<Gpu, String> {
             Ok((device, queue)) => {
                 let i = adapter.get_info();
                 crate::log(&format!("drawing with {} ({:?})", i.name, i.backend));
-                device.on_uncaptured_error(Arc::new(|e: wgpu::Error| crate::log(&format!("gpu: {e}"))));
+                let bad = Arc::new(AtomicBool::new(false));
+                let b = bad.clone();
+                device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| { b.store(true, Release); crate::log(&format!("gpu: {e}")) }));
                 let t = Instant::now();
                 let show = Show::new(rate);
                 let eng = Engine::new(device, queue, show.dance.rig());
                 let booth = Booth::new(eng, show, Type::with_finder(system_font));
                 crate::log(&format!("ready in {:.1} s", t.elapsed().as_secs_f32()));
-                return Ok(Gpu { inst, adapter, dx, booth });
+                let soft = i.device_type == wgpu::DeviceType::Cpu;
+                return Ok(Gpu { bad, soft, inst, adapter, dx, booth });
             }
             Err(e) => why += &format!("{b:?}: {e}. "),
         }
@@ -481,7 +533,10 @@ impl Out {
             Skin::Card { surface, cfg, glass } => {
                 if fresh || cfg.width == 0 {
                     (cfg.width, cfg.height) = (w, h);
+                    g.bad.store(false, Release);
                     surface.configure(dev, cfg);
+                    // asking an unconfigured surface for a picture would end the thread
+                    if g.bad.swap(false, AcqRel) { cfg.width = 0; return None }
                     if let Some((d, ..)) = glass { unsafe { let _ = d.Commit(); } }
                 }
                 match surface.get_current_texture() {
@@ -550,14 +605,14 @@ impl Drop for Skin {
     }
 }
 
-fn render_thread(bus: Arc<Bus>) {
+fn render_thread(bus: Arc<Bus>, quit: Arc<AtomicBool>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // sound comes first
     }
     for go in 0..4 {
         let b = bus.clone();
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(&b))) {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(&b, &quit))) {
             Ok(()) => break,
             Err(e) => {
                 let m = e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
@@ -586,7 +641,7 @@ fn rhythm() -> (u32, f32) {
     (n as u32, n / hz)
 }
 
-fn render(bus: &Arc<Bus>) {
+fn render(bus: &Arc<Bus>, quit: &AtomicBool) {
     let mut gpu: Option<Gpu> = None;
     let (mut ed, mut dk): (Option<Out>, Option<Out>) = (None, None);
     let mut cap: Option<Capture> = None;
@@ -597,10 +652,8 @@ fn render(bus: &Arc<Bus>) {
     let mut rate = 0u32;
     let mut last = Instant::now();
     let mut idle = Instant::now();
-    let mut slow = 0u32;
-    let mut place = RECT::default();
-    let mut hidden = false;
-    let mut holding = false;
+    let mut pace = Pace::default();
+    let mut sent: Option<wgpu::SubmissionIndex> = None;
     let mut was = (0.0f32, 0.0f32);
     let mut speed = glam_vec2(0.0, 0.0);
     let mut stood = false;
@@ -610,7 +663,7 @@ fn render(bus: &Arc<Bus>) {
     let (mut beats, mut period) = rhythm();
     let mut count = 0u64;
 
-    while !bus.quit.load(Acquire) {
+    while !quit.load(Acquire) {
         // windows that are going away must not be drawn into again
         let (we, wd) = (bus.editor.wanted(), bus.desk.wanted());
         if ed.as_ref().is_some_and(|o| Some(o.window) != we) {
@@ -637,7 +690,7 @@ fn render(bus: &Arc<Bus>) {
             // claim the windows while the shaders compile, so closing them waits for us
             match open_gpu(sr as f32) {
                 Ok(g) => gpu = Some(g),
-                Err(e) => { crate::log(&format!("no usable graphics: {e}")); bus.can_stand.store(false, Release); for _ in 0..50 { if bus.quit.load(Acquire) { return } std::thread::sleep(Duration::from_millis(100)) } continue }
+                Err(e) => { crate::log(&format!("no usable graphics: {e}")); bus.can_stand.store(false, Release); for _ in 0..50 { if quit.load(Acquire) { return } std::thread::sleep(Duration::from_millis(100)) } continue }
             }
             rate = sr;
             heard = bus.ring.head();
@@ -647,10 +700,10 @@ fn render(bus: &Arc<Bus>) {
         let g = gpu.as_mut().unwrap();
         for (want, have, slot, glass) in [(we, &mut ed, &bus.editor, false), (wd, &mut dk, &bus.desk, true)] {
             if let (Some(w), None) = (want, &have) {
-                slot.attached(Some(w));
+                if !slot.claim(w) { continue }
                 let made = if glass && bus.by_hand.load(Acquire) { Ok(Out::by_hand(w, true)) } else { Out::new(g, w, glass) };
                 match made {
-                    Ok(o) => { *have = Some(o); place = RECT::default(); }
+                    Ok(o) => *have = Some(o),
                     Err(e) => {
                         crate::log(&format!("{} window by hand: {e}", if glass { "desk" } else { "editor" }));
                         if !glass { *have = Some(Out::by_hand(w, false)) }
@@ -730,21 +783,14 @@ fn render(bus: &Arc<Bus>) {
         if let Some(o) = &mut dk {
             let h = hwnd(o.window);
             let show = unsafe { daw != 0 && !IsIconic(hwnd(daw)).as_bool() && IsWindowVisible(hwnd(daw)).as_bool() };
-            if show == hidden { hidden = !show; unsafe { let _ = ShowWindowAsync(h, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }); } }
             if let (true, Some(f)) = (show, frame_of(hwnd(daw))) {
                 let (w, hh) = ((f.right - f.left) as u32, (f.bottom - f.top) as u32);
-                if f != place {
-                    place = f;
-                    unsafe { let _ = SetWindowPos(h, None, f.left, f.top, w as i32, hh as i32, SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS); }
-                }
                 // she makes room while somebody works in the plugin's window, but not right after stepping out
                 let desk = own_window(ed.as_ref().map(|e| e.window), h, &f);
                 let v = &mut g.booth.veil;
                 if let Some((r, _)) = desk { v.0 = r }
                 let to = (out_since.elapsed().as_secs_f32() > 5.0 && !bus.carried.load(Acquire) && desk.is_some_and(|d| d.1)) as u32 as f32;
                 v.1 += (to - v.1) * (dt * 9.0).min(1.0);
-                let hold = bus.carried.load(Acquire) || over_her(&s, &f, daw);
-                if hold != holding { holding = hold; unsafe { let _ = PostMessageW(Some(h), WM_HOLD, WPARAM(hold as usize), LPARAM(0)); } }
                 if let Some(t) = o.frame(g, w, hh) {
                     let mut e = g.booth.eng.device.create_command_encoder(&Default::default());
                     g.booth.draw_desk(&mut e, &s, t.view(), o.format(), o.w, o.h);
@@ -778,7 +824,10 @@ fn render(bus: &Arc<Bus>) {
                 o.show(g, e, t, None);
             }
         }
-        let _ = g.booth.eng.device.poll(wgpu::PollType::Poll);
+        // never more than one frame ahead of the graphics card, so nothing here lags behind the music
+        if let Some(i) = sent.take() { let _ = g.booth.eng.device.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: Some(Duration::from_secs(3)) }); }
+        sent = g.booth.eng.queue.submit([]);
+        bus.filming.store(film.busy() && !matches!(film.tape(), Tape::Armed), Release);
 
         // -- pace: wait for the compositor, and never run faster than it needs
         let work = last.elapsed().as_secs_f32();
@@ -787,11 +836,9 @@ fn render(bus: &Arc<Bus>) {
         if spent < period * 0.6 { std::thread::sleep(Duration::from_secs_f32(period - spent)) }
         count += 1;
         if count % 300 == 0 { (beats, period) = rhythm() }
-        slow = if work.max(spent * 0.75) > period * 1.45 { slow + 1 } else { slow.saturating_sub(2) };
-        if slow > 90 && g.booth.quality > 0.5 && matches!(film.tape(), Tape::Idle | Tape::Armed) {
-            g.booth.quality = (g.booth.quality * 0.8).max(0.5);
-            slow = 0;
-            crate::log(&format!("frames take {:.0} ms, drawing at {:.0}%", spent * 1000.0, g.booth.quality * 100.0));
+        if let Some(q) = pace.step(work, spent, period, g.soft) {
+            g.booth.quality = q;
+            crate::log(&format!("frames take {:.0} ms, drawing at {:.0}%", spent * 1000.0, q * 100.0));
         }
         if count == 120 || count % 3600 == 0 { crate::log(&format!("frame {count}: {:.1} ms of work, {:.1} ms in all", work * 1000.0, spent * 1000.0)) }
     }

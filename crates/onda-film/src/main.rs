@@ -2,11 +2,12 @@
 //!
 //! onda-film --wav beat.wav --bpm 140 --set cinema --size 1920x1080 --at 9.5 --still out.png
 //! onda-film --wav beat.wav --bpm 140 --set desk --from 6 --to 20 --fps 60 > frames.rgba
+mod reel;
 use onda_core::{dance::Beat, gpu::*, lettering::Type, show::*, standin::StandIn};
 use std::io::Write;
 use wgpu::*;
 
-struct Wav { rate: f32, l: Vec<f32>, r: Vec<f32> }
+pub struct Wav { rate: f32, l: Vec<f32>, r: Vec<f32> }
 fn wav(p: &str) -> Wav {
     let b = std::fs::read(p).expect("wav");
     let rate = u32::from_le_bytes(b[24..28].try_into().unwrap()) as f32;
@@ -37,6 +38,10 @@ fn main() {
     let mut show = Show::new(rate);
     let mut eng = Engine::new(device.clone(), queue.clone(), show.dance.rig());
     if opt("--ui").is_some() { return editor(eng, show, audio, w, h, at, bpm, &opt, &num) }
+    if opt("--reel").is_some() {
+        let (a, b) = if still.is_some() { (at, at) } else { (from, to) };
+        return reel::run(eng, show, audio.expect("--wav"), w, h, a as f64, b as f64, still);
+    }
     show.wear(num("--fit", 0.0) as usize);
     show.look.accent = num("--accent", 0.0) as usize;
     show.look.crew = num("--crew", 1.0) as usize;

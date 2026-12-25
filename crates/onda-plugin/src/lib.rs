@@ -27,6 +27,8 @@ pub(crate) fn log(m: &str) {
         let fresh = std::fs::metadata(&p).is_ok_and(|m| m.len() > 256 * 1024);
         std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(p).ok()
     })));
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    { let mut l = bus::lock(&LAST); if *l == m { return } m.clone_into(&mut l); }
     if let Some(f) = bus::lock(f).as_mut() {
         let _ = writeln!(f, "{:9.3}  {m}", bus::now() as f64 / 1e9);
     }

@@ -5,6 +5,7 @@ use windows::Foundation::Metadata::ApiInformation;
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
+use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Direct3D::*, Direct3D11::*, Direct3D12, Dxgi::Common::*, Dxgi::*, Gdi::*};
 use windows::Win32::System::WinRT::{Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop};
@@ -76,7 +77,12 @@ impl Card {
             let has = |p: &str| ApiInformation::IsPropertyPresent(&"Windows.Graphics.Capture.GraphicsCaptureSession".into(), &p.into()).unwrap_or(false);
             if has("IsCursorCaptureEnabled") { let _ = session.SetIsCursorCaptureEnabled(false); }
             if has("IsBorderRequired") {
-                if let Ok(op) = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless) { let _ = op.join(); }
+                // without this grant Windows draws a yellow frame around the DAW, in every recording too
+                let grant = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)?.join()?;
+                if grant != AppCapabilityAccessStatus::Allowed && std::env::var_os("ONDA_ANY_BORDER").is_none() {
+                    crate::log(&format!("capture: Windows wants a border here ({})", grant.0));
+                    return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+                }
                 session.SetIsBorderRequired(false)?;
             } else {
                 // Windows 10 would draw a yellow frame around the DAW, so paint instead

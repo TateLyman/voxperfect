@@ -170,9 +170,9 @@ impl Show {
         }
         self.burst *= (-dt / 0.34).exp();
         let a: Vec3 = ACCENTS[self.look.accent % ACCENTS.len()].1.into();
-        self.accent += (a - self.accent) * (1.0 - (-dt * 9.0).exp());
+        self.accent += (a - self.accent) * (1.0 - (-dt * 22.0).exp());
         let to = wardrobe((self.look.fit + self.worn) % FITS.len(), self.accent.into());
-        let k = 1.0 - (-dt * 10.0).exp();
+        let k = 1.0 - (-dt * 22.0).exp();
         for (m, t) in self.mats.iter_mut().flatten().flatten().zip(to.iter().flatten().flatten()) { *m += (t - *m) * k }
 
         // the low end lands where her feet are
@@ -317,7 +317,8 @@ impl Show {
         let seen = 2.0 * (dist) * (fov / 2.0).tan();
         let at = Vec3::new(0.0, 1.06 - lift * seen, 0.0);
         self.lens(&mut f, at + Vec3::new(0.0, 0.10, dist * (1.0 - 0.006 * self.heard.kick)) + drift, at, fov, 0.0, w, h, Vec3::new(0.0, 1.0, 0.0));
-        f.wall = [0.0, 1.62 - lift * 1.2, -1.9, 4.6];
+        // in tall pictures the title goes above her head, where she cannot hide it
+        f.wall = [0.0, 1.62 - lift * 1.2 + (1.0 - asp).max(0.0) * 1.75, -1.9, 4.6];
         f.wall2 = [2.6, 1.0, 5.5, 3.5];
         f.water = [0.0, 0.0, 0.0, 1.0];
         Self::shadows(&mut f, Vec3::ZERO, 2.4);

@@ -220,7 +220,7 @@ fn desk(p: vec3f) -> Desk {
     let uv = q * vec2f(0.5, -0.5) + 0.5;
     let w = water_at(uv);
     let slope = w.yz * f.water.z;
-    let bend = slope * vec2f(0.085, 0.085 * f.wall.w / f.wall2.x);
+    let bend = slope * vec2f(0.17, 0.17 * f.wall.w / f.wall2.x);
     var c = vec3f(0.0);
     if (f.scene.z > 0.5) {
         c = vec3f(daw(uv - bend * 0.90, 0.0).r, daw(uv - bend, 0.0).g, daw(uv - bend * 1.12, 0.0).b);

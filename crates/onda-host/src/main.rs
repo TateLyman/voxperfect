@@ -268,10 +268,22 @@ mod win {
             click(1132.0, 675.0);
             wait(2.0);
             assert!(state(&c).contains("on_daw=true"), "the button did not take");
+            let t = Instant::now();
             v.removed();
+            let gone = t.elapsed().as_millis();
+            println!("closing the window took {gone} ms");
+            assert!(gone < 200, "closing the window must not wait for a frame");
             let _ = DestroyWindow(holder);
             drop(v);
-            for i in 0..4 { wait(0.8); shoot(&out.join(format!("3-desk-{i}.png"))); }
+            let mut last = vec![];
+            for i in 0..4 { wait(0.8); last = shoot(&out.join(format!("3-desk-{i}.png"))); }
+            // Windows marks captured windows with a yellow frame; nobody wants that in a recording
+            let mut edge = RECT::default();
+            let _ = GetWindowRect(daw, &mut edge);
+            let row = (edge.top + edge.bottom) / 2;
+            let yellow = (edge.left - 4..edge.left + 24).filter(|x| { let o = ((row * sw + x.max(&0)) * 4) as usize; last[o] > 150 && last[o + 1] > 130 && last[o + 2] < 110 }).count();
+            println!("yellow pixels at the edge: {yellow}");
+            assert_eq!(yellow, 0, "a capture border is showing");
 
             // hold Alt and carry her
             let s = state(&c);
@@ -294,6 +306,9 @@ mod win {
             key(true);
             wait(0.5);
             println!("moved from x={} to x={}", get(&s, "x"), get(&state(&c), "x"));
+            let carried = get(&s, "x") - get(&state(&c), "x");
+            assert!(carried > 0.15, "Alt and drag did not move her");
+            assert_eq!(under(x, y), "TFruityLoopsMainForm", "clicks have to reach the DAW again");
 
             // move the DAW; she has to follow
             let _ = SetWindowPos(daw, None, 160, 90, 1200, 700, SWP_NOZORDER);
@@ -356,6 +371,7 @@ mod win {
             let t = Instant::now();
             c.terminate();
             println!("terminate took {} ms", t.elapsed().as_millis());
+            assert!(t.elapsed().as_secs_f32() < 9.5);
             drop(e);
             drop(c);
             m.close();

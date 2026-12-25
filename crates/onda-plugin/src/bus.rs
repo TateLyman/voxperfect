@@ -3,8 +3,8 @@
 use onda_core::console::{Act, Input, Settings, PARAMS};
 use onda_core::dance::Beat;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
 pub const RING: usize = 1 << 17;
 
@@ -95,20 +95,20 @@ impl Follow {
 
 /// A window the render thread may be drawing into. The window's own thread opens and closes it.
 #[derive(Default)]
-pub struct Slot { state: Mutex<(Option<isize>, Option<isize>)>, moved: Condvar }
+pub struct Slot { state: Mutex<(Option<isize>, Option<isize>)> }
 impl Slot {
     pub fn wanted(&self) -> Option<isize> { lock(&self.state).0 }
     pub fn open(&self, w: isize) { lock(&self.state).0 = Some(w) }
-    /// Returns once nothing is drawing into the window any more, so it can be destroyed.
-    pub fn close(&self) {
+    /// The window is going away. Never waits: the host must not feel how long a frame takes.
+    pub fn close(&self) { lock(&self.state).0 = None }
+    /// The drawing thread takes the window, unless it has been closed in the meantime.
+    pub fn claim(&self, w: isize) -> bool {
         let mut s = lock(&self.state);
-        s.0 = None;
-        let t = Instant::now();
-        while s.1.is_some() && t.elapsed() < Duration::from_millis(1500) {
-            s = self.moved.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
-        }
+        if s.0 == Some(w) { s.1 = Some(w); true } else { false }
     }
-    pub fn attached(&self, w: Option<isize>) { lock(&self.state).1 = w; self.moved.notify_all() }
+    /// Whether something may still be drawing into `w`.
+    pub fn busy(&self, w: isize) -> bool { lock(&self.state).1 == Some(w) }
+    pub fn attached(&self, w: Option<isize>) { lock(&self.state).1 = w }
 }
 
 pub struct Bus {
@@ -135,7 +135,8 @@ pub struct Bus {
     pub typing: AtomicBool,
     /// She is being carried across the DAW.
     pub carried: AtomicBool,
-    pub quit: AtomicBool,
+    /// A film is being recorded or saved.
+    pub filming: AtomicBool,
     pub can_stand: AtomicBool,
     /// The graphics card cannot draw into transparent windows; pictures are copied instead.
     pub by_hand: AtomicBool,
@@ -148,7 +149,7 @@ impl Bus {
             knobs: std::array::from_fn(|_| AtomicU64::new(0)), touched: AtomicU32::new(0), settings: Mutex::new(s),
             inputs: Mutex::new(vec![]), acts: Mutex::new(vec![]), editor: Slot::default(), desk: Slot::default(),
             daw: AtomicIsize::new(0), project: Mutex::new(String::new()), pump: AtomicIsize::new(0), size: AtomicU64::new(0), scale: AtomicU32::new(1f32.to_bits()),
-            pointing: AtomicBool::new(false), typing: AtomicBool::new(false), carried: AtomicBool::new(false), quit: AtomicBool::new(false), can_stand: AtomicBool::new(true), by_hand: AtomicBool::new(false),
+            pointing: AtomicBool::new(false), typing: AtomicBool::new(false), carried: AtomicBool::new(false), filming: AtomicBool::new(false), can_stand: AtomicBool::new(true), by_hand: AtomicBool::new(false),
         }
     }
     /// Automation arriving on the audio thread.
@@ -193,9 +194,52 @@ pub fn project_name(caption: &str) -> String {
     if name.eq_ignore_ascii_case("untitled") || name.starts_with("FL Studio") { String::new() } else { name.chars().take(60).collect() }
 }
 
+/// Trades sharpness for speed when a machine is too slow, and takes it back when there is room.
+pub struct Pace { q: f32, late: f32, early: f32, patience: f32 }
+impl Default for Pace { fn default() -> Self { Pace { q: 1.0, late: 0.0, early: 0.0, patience: 6.0 } } }
+impl Pace {
+    /// `work` is the time a frame needed, `spent` includes waiting for the display. Returns a new quality.
+    pub fn step(&mut self, work: f32, spent: f32, period: f32, software: bool) -> Option<f32> {
+        let least = if software { 0.3 } else { 0.5 };
+        if spent > period * 1.4 { self.late += spent; self.early = 0.0 } else { self.late = (self.late - spent * 0.5).max(0.0) }
+        self.early = if work < period * 0.5 { self.early + spent } else { 0.0 };
+        if self.late > 1.0 && self.q > least {
+            self.q = (self.q * (period / spent).sqrt().clamp(0.55, 0.88)).max(least);
+            self.late = 0.0;
+            self.patience = (self.patience * 2.0).min(120.0);
+            return Some(self.q);
+        }
+        if self.early > self.patience && self.q < 1.0 {
+            self.q = (self.q * 1.2).min(1.0);
+            self.early = 0.0;
+            return Some(self.q);
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pace_gives_way_quickly_and_comes_back() {
+        let hz = 1.0 / 60.0;
+        let mut p = Pace::default();
+        // a machine where the cost follows the number of pixels, twice too slow at full size
+        let mut q = 1.0f32;
+        let mut t = 0.0;
+        while t < 6.0 { let w = hz * 2.0 * q * q; let s = w.max(hz); t += s; q = p.step(w, s, hz, false).unwrap_or(q); }
+        assert!((0.5..0.86).contains(&q), "{q}");
+        // the load goes away
+        while t < 90.0 { let w = hz * 0.3; t += hz; q = p.step(w, hz, hz, false).unwrap_or(q); }
+        assert_eq!(q, 1.0);
+        // one long hiccup is not a slow machine
+        assert!(p.step(0.3, 0.3, hz, false).is_none());
+        // a software renderer gets there within a few pictures
+        let (mut p, mut q, mut n) = (Pace::default(), 1.0f32, 0);
+        while q > 0.31 { n += 1; q = p.step(1.2, 1.2, hz, true).unwrap_or(q); assert!(n < 5) }
+    }
 
     #[test]
     fn ring_keeps_order_and_survives_a_slow_reader() {
