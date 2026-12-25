@@ -229,7 +229,7 @@ fn desk(p: vec3f) -> Desk {
     let glint = lights_only(reflect(vec3f(0.0, 0.0, -1.0), n), 0.10) * 0.16 * smoothstep(0.015, 0.16, length(slope));
     let s = throw_light(p, 1.5);
     let shade = s.a * 0.50;
-    let light = s.rgb * 0.09 + glint;
+    let light = s.rgb * 0.022 + glint;
     let moved = smoothstep(0.0025, 0.020, length(slope)) * f.scene.z;
     let lit = c * (1.0 - shade) + light;
     let la = clamp(max(shade, luma(light) * 1.3), 0.0, 1.0);
