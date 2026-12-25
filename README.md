@@ -20,6 +20,12 @@ Hold **Alt** over her to drag her; the wheel changes her size. Everything else c
 
 To record her with OBS, use Display Capture. Window Capture leaves out transparent windows.
 
+## What has been tested
+
+Every push builds the plugin on Windows and runs it in `onda-host`, a stand-in for the DAW, and in
+pluginval at strictness 8. Those machines have no graphics card, so speed on real hardware, and
+FL Studio itself, still have to be tried by hand.
+
 ## Keys
 
 Add **ONDA Keys** as an instrument to direct her from the piano roll. Note names are FL Studio's.
