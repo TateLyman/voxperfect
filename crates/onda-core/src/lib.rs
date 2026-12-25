@@ -8,3 +8,4 @@ pub mod lettering;
 pub mod rig;
 pub mod show;
 pub mod standin;
+pub use glam::Vec2;

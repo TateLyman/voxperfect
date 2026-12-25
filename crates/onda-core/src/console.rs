@@ -293,6 +293,7 @@ impl Console {
         }));
     }
 
+    pub fn carrying(&self) -> bool { matches!(self.held, Some((Hot::Her, ..))) }
     pub fn typing_title(&self) -> Option<bool> { self.typing.map(|t| t == Hot::Title) }
 
     fn over(&self, x: f32, y: f32) -> Option<Hot> {

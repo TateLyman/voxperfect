@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/onda-core", "crates/onda-film"]
+members = ["crates/onda-core", "crates/onda-film", "crates/onda-plugin", "crates/onda-host"]
 
 [workspace.package]
 version = "0.1.0"

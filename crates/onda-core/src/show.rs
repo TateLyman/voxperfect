@@ -128,6 +128,7 @@ pub struct Show {
     landed: Vec<(Vec3, f32, f32)>,
     clock: f32,
     steps: u32,
+    splash: bool,
     shot_at: (i64, f32),
     visor: [f32; 3],
 }
@@ -150,7 +151,7 @@ impl Show {
         Show {
             dance, ears: Ears::new(sample_rate), look: Look::default(), direction: Direction::default(), heard: Heard::default(),
             beat: Beat { playing: false, ppq: 0.0, bpm: 120.0 }, time: 0.0, mats: wardrobe(0, accent), worn: 0, accent: accent.into(),
-            burst: 0.0, waves: 0.0, landed: vec![], clock: 0.0, steps: 0, shot_at: (i64::MIN, 0.0),
+            burst: 0.0, waves: 0.0, landed: vec![], clock: 0.0, steps: 0, splash: false, shot_at: (i64::MIN, 0.0),
             visor: [(lo.y + hi.y) * 0.5, (hi.y - lo.y) * 0.5, hi.x],
         }
     }
@@ -188,11 +189,17 @@ impl Show {
                 self.landed.push((low, 0.10, hum * 0.075 * h.bass * self.waves));
             }
         }
+        if std::mem::take(&mut self.splash) { self.landed.push((hips, 0.42, 2.6)) }
         // fixed-rate water, so ripples travel at the same speed at any frame rate
         self.clock = (self.clock + dt).min(0.08);
         self.steps = ((self.clock * 300.0) as u32).min(12);
         self.clock -= self.steps as f32 / 300.0;
     }
+
+    /// Come apart now, whatever the music does.
+    pub fn dust(&mut self) { self.burst = 1.0 }
+    /// One big wave under her feet.
+    pub fn splash(&mut self) { self.splash = true }
 
     /// Changing clothes by hand cancels whatever the drops did.
     pub fn wear(&mut self, fit: usize) {
