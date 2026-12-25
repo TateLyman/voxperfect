@@ -15,13 +15,19 @@ struct Frame {
     wall2: vec4f,      // half height, brightness, water half-extent x, z
     water: vec4f,      // water centre x, z(or y on the DAW), strength, type ink
     accent: vec4f,     // rgb, visor glow
-    visor: vec4f,      // centre y, half height, half width, -
+    visor: vec4f,      // centre y, half height, half width, veil
     amb_top: vec4f,
     amb_low: vec4f,    // rgb, backdrop light on her
     lights: array<vec4f, 16>, // 4 x (dir+intensity, u+half, v+half, colour)
     mats: array<vec4f, 28>,   // 7 x 4
     wave: array<vec4f, 16>,
+    veil: vec4f,       // on the DAW: a rectangle in window pixels where visor.w fades her out
 };
+
+fn veiled(p: vec2f) -> f32 {
+    let d = max(f.veil.xy - p, p - f.veil.zw);
+    return 1.0 - f.visor.w * clamp(0.5 - max(d.x, d.y) / 6.0, 0.0, 1.0);
+}
 
 @group(0) @binding(0) var<uniform> f: Frame;
 @group(0) @binding(1) var samp: sampler;

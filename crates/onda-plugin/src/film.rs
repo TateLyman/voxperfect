@@ -47,7 +47,7 @@ impl Film {
         self.state = match std::mem::replace(&mut self.state, State::Idle) {
             State::Armed if beat.playing => match Take::start(b, bus, s, project) {
                 Ok(t) => State::Rolling(t),
-                Err(e) => { crate::log(&format!("record: {e}")); self.note = "Windows could not start its video encoder".into(); State::Idle }
+                Err(e) => { crate::log(&format!("record: {e}")); self.note = "No video encoder found".into(); State::Idle }
             },
             State::Rolling(mut t) => {
                 t.quiet = if beat.playing { 0.0 } else { t.quiet + dt };
@@ -63,7 +63,7 @@ impl Film {
                     self.done = Some(p);
                     State::Idle
                 }
-                Some(Err(e)) => { crate::log(&format!("record: {e}")); self.note = "The film could not be saved".into(); State::Idle }
+                Some(Err(e)) => { crate::log(&format!("record: {e}")); self.note = "Film not saved".into(); State::Idle }
             },
             other => other,
         };

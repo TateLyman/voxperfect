@@ -246,8 +246,7 @@ impl Dance {
 
         // -- the kick pushes her head and chest, on a spring
         if heard.kick_hits > 0 { self.nod_v += 3.4 * heard.kick_force }
-        self.nod_v += (-190.0 * self.nod - 15.0 * self.nod_v) * dt;
-        self.nod += self.nod_v * dt;
+        spring(&mut self.nod, &mut self.nod_v, 190.0, 15.0, dt);
         let nod = self.nod * (0.35 + 0.65 * self.grooving);
         pose.q[15] = pose.q[15] * Quat::from_rotation_x(nod * 1.0);
         pose.q[12] = pose.q[12] * Quat::from_rotation_x(nod * 0.6);
@@ -260,8 +259,12 @@ impl Dance {
             gs[j] = if SMPL_PARENT[j] < 0 { l } else { gs[SMPL_PARENT[j] as usize] * l };
         }
         let vel = d.carried.unwrap_or(Vec2::ZERO);
-        self.swing_v += ((vel * -0.30 - self.swing) * 55.0 - self.swing_v * 5.0) * dt;
-        self.swing += self.swing_v * dt;
+        // about where the hand is pulling her
+        let pull = vel * -0.30;
+        let (mut x, mut y) = (self.swing.x - pull.x, self.swing.y - pull.y);
+        spring(&mut x, &mut self.swing_v.x, 55.0, 5.0, dt);
+        spring(&mut y, &mut self.swing_v.y, 55.0, 5.0, dt);
+        self.swing = pull + Vec2::new(x, y);
         let hang = Quat::from_rotation_z((self.swing.x * self.carry).clamp(-0.9, 0.9));
         let bones = &self.rig.bones;
         let mut g = [Quat::IDENTITY; MAX_BONES];
@@ -427,6 +430,16 @@ impl Default for Dance {
     fn default() -> Self { Self::new() }
 }
 
+/// Pulls `x` towards zero in steps small enough to stay stable however long the frame took.
+fn spring(x: &mut f32, v: &mut f32, k: f32, c: f32, dt: f32) {
+    let n = (dt / 0.008).ceil().max(1.0);
+    let h = dt / n;
+    for _ in 0..n as i32 {
+        *v += (-k * *x - c * *v) * h;
+        *x += *v * h;
+    }
+}
+
 fn push_out(q: &mut Vec3, c: Vec3, r: f32) {
     let d = *q - c;
     let l = d.length();
@@ -459,6 +472,29 @@ mod tests {
                 assert!(b.hips.x.abs() < 1.6 && b.hips.z.abs() < 1.6, "wandered to {}", b.hips);
                 assert!(b.feet[0].y.min(b.feet[1].y) > -0.06, "feet through the floor {:?}", b.feet);
             }
+        }
+    }
+
+    /// A slow graphics card draws ten pictures a second; she must not fall apart there.
+    #[test]
+    fn body_holds_together_at_a_bad_frame_rate() {
+        for dt in [0.012f32, 0.033, 0.05, 0.08, 0.1, 0.4] {
+            let mut d = Dance::new();
+            let (mut least, mut most) = (9.0f32, 0.0f32);
+            for i in 0..(60.0 / dt) as usize {
+                let t = i as f32 * dt;
+                let kick = (t / 0.43) as u32 != ((t + dt) / 0.43) as u32;
+                let h = Heard { energy: 0.8, level: 0.7, kick_hits: kick as u32, kick_force: 1.0, kick: kick as u32 as f32, ..Default::default() };
+                let playing = t % 20.0 < 13.0;
+                let carried = (t % 10.0 > 7.0).then(|| Vec2::new((t * 9.0).sin() * 9.0, (t * 7.0).cos() * 5.0));
+                let b = d.step(dt, Beat { playing, ppq: t as f64 * 140.0 / 60.0, bpm: 140.0 }, &h, &Direction { carried, ..Default::default() }).clone();
+                for m in b.now.iter().chain(b.loose.iter()) { for r in m { assert!(r.is_finite(), "broken at {t} s, dt {dt}") } }
+                let up = (b.head - b.hips).length();
+                (least, most) = (least.min(up), most.max(up));
+                assert!(d.nod.abs() < 0.6 && d.swing.length() < 6.0, "nod {} swing {} at {t} s, dt {dt}", d.nod, d.swing);
+            }
+            println!("dt {dt}: head {least:.3}..{most:.3} m from the hips");
+            assert!(least > 0.28 && most < 0.80);
         }
     }
 

@@ -164,7 +164,16 @@ unsafe fn open(path: &Path, w: u32, h: u32, out_rate: u32, hardware: bool) -> Re
 
 unsafe fn write(path: &Path, w: u32, h: u32, rate: u32, rx: Receiver<Msg>, ok: std::sync::mpsc::Sender<std::result::Result<(), String>>, left: &AtomicUsize) -> Result<()> {
     let out_rate = if rate == 44100 { 44100 } else { 48000 };
-    let (k, vi, ai) = match open(path, w, h, out_rate, true).or_else(|_| { let _ = std::fs::remove_file(path); open(path, w, h, out_rate, false) }) {
+    // the graphics card's encoder first, then Windows' own
+    let (k, vi, ai) = match open(path, w, h, out_rate, true).or_else(|e| {
+        crate::log(&format!("record: no hardware encoder ({})", e.message()));
+        // the first attempt may still hold the file for a moment
+        for _ in 0..20 {
+            if !path.exists() || std::fs::remove_file(path).is_ok() { break }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        open(path, w, h, out_rate, false)
+    }) {
         Ok(k) => { let _ = ok.send(Ok(())); k }
         Err(e) => { let _ = ok.send(Err(e.message())); return Err(e) }
     };

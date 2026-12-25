@@ -36,6 +36,7 @@ pub struct Frame {
     pub lights: [[f32; 4]; 16],
     pub mats: [[f32; 4]; 28],
     pub wave: [[f32; 4]; 16],
+    pub veil: [f32; 4],
 }
 
 #[repr(C)]

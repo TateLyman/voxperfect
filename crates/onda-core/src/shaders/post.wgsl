@@ -101,7 +101,7 @@ fn fs_final(i: FullOut) -> @location(0) vec4f {
         let solid = enc(grade(c.rgb / max(a, 1e-3) * f.scene.w)) * a;
         let g = enc(grade(glow)) ;
         let edge = smoothstep(vec2f(0.0), vec2f(0.05), i.uv) * smoothstep(vec2f(1.0), vec2f(0.95), i.uv);
-        return vec4f(solid + g * (1.0 - solid) * edge.x * edge.y, a);
+        return vec4f(solid + g * (1.0 - solid) * edge.x * edge.y, a) * veiled(i.pos.xy);
     }
     var o = c.rgb * f.scene.w + glow;
     let q = (i.uv - 0.5) * vec2f(1.0, 0.85);

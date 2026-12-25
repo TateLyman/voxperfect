@@ -1,0 +1,70 @@
+name: Windows
+on:
+  push:
+    branches: ["claude/**", main]
+    paths-ignore: ["**.md", "web/**", "tools/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --release -p onda-core -p onda-plugin
+      - name: Build
+        run: cargo build --release -p onda-plugin -p onda-host
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p out/plugin
+          cp target/release/onda.dll out/plugin/ONDA.vst3
+          ls -la out/plugin
+      - name: A beat to dance to
+        shell: bash
+        run: |
+          python -m pip install -q numpy
+          python tools/film/beat.py beat.wav
+      - name: Prepare the desktop
+        shell: powershell
+        continue-on-error: true
+        run: |
+          Install-WindowsFeature Server-Media-Foundation | Format-List
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_VideoController | Format-List Name,CurrentHorizontalResolution,CurrentVerticalResolution
+          [Environment]::OSVersion.Version
+      - name: Play it in a host
+        id: host
+        shell: bash
+        timeout-minutes: 6
+        continue-on-error: true
+        env: { RUST_BACKTRACE: "1", ONDA_SLOW: "1.5" }
+        run: ./target/release/onda-host.exe out/plugin/ONDA.vst3 beat.wav out/shots
+      - name: What it wrote down
+        if: always()
+        shell: bash
+        run: |
+          cat "$APPDATA/ONDA/log.txt" || true
+          mkdir -p out/films && cp "$USERPROFILE"/Videos/ONDA/*.mp4 out/films/ && ls -la out/films || echo "no film"
+      - name: pluginval
+        id: pluginval
+        shell: bash
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pv.zip > /dev/null
+          ./pluginval.exe --strictness-level 8 --validate-in-process --timeout-ms 120000 --validate "$(cygpath -w "$PWD/out/plugin/ONDA.vst3")" 2>&1 | tee out/pluginval.txt | tail -150
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: onda-windows, path: out }
+      - name: Verdict
+        if: always()
+        shell: bash
+        run: |
+          echo "host: ${{ steps.host.outcome }}  pluginval: ${{ steps.pluginval.outcome }}"
+          [ "${{ steps.host.outcome }}" = success ] && [ "${{ steps.pluginval.outcome }}" = success ]

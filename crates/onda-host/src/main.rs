@@ -318,7 +318,11 @@ mod win {
             wait(0.4);
             shoot(&out.join("6-armed.png"));
             snd.play.store(true, Relaxed);
-            wait(6.0);
+            wait(3.0);
+            let mut vr = RECT::default();
+            let _ = GetWindowRect(view, &mut vr);
+            let _ = SetCursorPos((vr.left + vr.right) / 2, (vr.top + vr.bottom) / 2);
+            wait(3.0);
             shoot(&out.join("7-rolling.png"));
             snd.play.store(false, Relaxed);
             wait(5.0);

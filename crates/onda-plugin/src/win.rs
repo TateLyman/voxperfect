@@ -603,8 +603,8 @@ fn render(bus: &Arc<Bus>) {
     let mut holding = false;
     let mut was = (0.0f32, 0.0f32);
     let mut speed = glam_vec2(0.0, 0.0);
-    let mut hint = 0.0f32;
     let mut stood = false;
+    let mut out_since = Instant::now(); // when she stepped out; real time, however slow the frames are
     let (mut dust, mut splash) = (CUES.dust.load(Acquire), CUES.splash.load(Acquire));
     let (mut l, mut r) = (vec![], vec![]);
     let (mut beats, mut period) = rhythm();
@@ -737,6 +737,12 @@ fn render(bus: &Arc<Bus>) {
                     place = f;
                     unsafe { let _ = SetWindowPos(h, None, f.left, f.top, w as i32, hh as i32, SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS); }
                 }
+                // she makes room while somebody works in the plugin's window, but not right after stepping out
+                let desk = own_window(ed.as_ref().map(|e| e.window), h, &f);
+                let v = &mut g.booth.veil;
+                if let Some((r, _)) = desk { v.0 = r }
+                let to = (out_since.elapsed().as_secs_f32() > 5.0 && !bus.carried.load(Acquire) && desk.is_some_and(|d| d.1)) as u32 as f32;
+                v.1 += (to - v.1) * (dt * 9.0).min(1.0);
                 let hold = bus.carried.load(Acquire) || over_her(&s, &f, daw);
                 if hold != holding { holding = hold; unsafe { let _ = PostMessageW(Some(h), WM_HOLD, WPARAM(hold as usize), LPARAM(0)); } }
                 if let Some(t) = o.frame(g, w, hh) {
@@ -751,9 +757,8 @@ fn render(bus: &Arc<Bus>) {
         film.step(&mut g.booth, bus, &s, &project, beat, dt);
 
         // -- the plugin window
-        if dk.is_some() && !stood { hint = 9.0 }
+        if dk.is_some() && !stood { out_since = Instant::now() }
         stood = dk.is_some();
-        hint -= dt;
         if let Some(o) = &mut ed {
             let z = bus.size.load(Acquire);
             let (w, h) = ((z >> 32) as u32, z as u32);
@@ -763,7 +768,7 @@ fn render(bus: &Arc<Bus>) {
                 let i = g.booth.show.dance.current_clip();
                 let step = beat.playing.then(|| (clips[i].genre as usize, clips[..=i].iter().filter(|c| c.genre == clips[i].genre).count()));
                 let film_note = !film.note.is_empty();
-                let note = if film_note { film.note.clone() } else if hint > 0.0 { "Hold Alt to drag her".into() } else { String::new() };
+                let note = if film_note { film.note.clone() } else if stood && out_since.elapsed().as_secs_f32() < 9.0 { "Hold Alt to drag her".into() } else { String::new() };
                 let st = Status {
                     tape: film.tape(), project: &project, step, daw_seen: g.booth.eng.has_daw(), note: &note, note_opens: film.done.is_some() && film_note,
                     time: g.booth.show.time, can_stand: bus.can_stand.load(Relaxed), can_record: true,
@@ -802,6 +807,21 @@ fn glam_vec2(x: f32, y: f32) -> Vec2 { Vec2::new(x, y) }
 fn daw_span(daw: isize, b: &Booth, _s: &Settings) -> (f32, f32) {
     if let Some((w, h)) = b.eng.daw_size() { return (w as f32, h as f32) }
     frame_of(hwnd(daw)).filter(|_| daw != 0).map_or((1920.0, 1080.0), |r| ((r.right - r.left) as f32, (r.bottom - r.top) as f32))
+}
+
+/// The editor's rectangle on the overlay, and whether the pointer is in it.
+fn own_window(view: Option<isize>, glass: HWND, f: &RECT) -> Option<([f32; 4], bool)> {
+    let v = hwnd(view?);
+    let (mut r, mut p) = (RECT::default(), POINT::default());
+    unsafe {
+        if !IsWindowVisible(v).as_bool() { return None }
+        GetWindowRect(v, &mut r).ok()?;
+        GetCursorPos(&mut p).ok()?;
+        // the overlay lets clicks through, but asked from this thread it can still be the answer
+        let top = WindowFromPoint(p);
+        let on = PtInRect(&r, p).as_bool() && (top == v || top == glass);
+        Some(([r.left - f.left, r.top - f.top, r.right - f.left, r.bottom - f.top].map(|v| v as f32), on))
+    }
 }
 
 /// Alt held with the pointer on her body, while the DAW is the window in use.

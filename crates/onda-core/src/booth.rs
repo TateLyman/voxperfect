@@ -32,6 +32,8 @@ pub struct Booth {
     daw_fresh: bool,
     /// Below 1 she is drawn smaller and scaled up, for slow graphics cards.
     pub quality: f32,
+    /// Where the plugin's own window is on the DAW, and how far she fades there so it can be used.
+    pub veil: ([f32; 4], f32),
 }
 
 /// The part of the DAW window that a film of shape `asp` shows; it follows her sideways.
@@ -51,7 +53,7 @@ impl Booth {
         let (editor, desk, film) = (Room::new(&eng), Room::new(&eng), Room::new(&eng));
         Booth {
             still: eng.world(), small: eng.stage(PICTURE.0, PICTURE.1), pictures: eng.picture(PICTURE.0 * FITS.len() as u32, PICTURE.1),
-            console: Console::new(), turn: 0, daw_fresh: false, quality: 1.0, editor, desk, film, types, eng, show,
+            console: Console::new(), turn: 0, daw_fresh: false, quality: 1.0, veil: ([0.0; 4], 0.0), editor, desk, film, types, eng, show,
         }
     }
 
@@ -157,7 +159,8 @@ impl Booth {
     /// Straight onto a transparent window lying over the DAW.
     pub fn draw_desk(&mut self, e: &mut CommandEncoder, s: &Settings, to: &TextureView, format: TextureFormat, w: u32, h: u32) {
         let spot = self.spot(s, w as f32, h as f32);
-        let (shot, port, whole) = self.show.desk(spot, self.eng.has_daw());
+        let (mut shot, port, mut whole) = self.show.desk(spot, self.eng.has_daw());
+        for f in [&mut shot.frame, &mut whole] { f.veil = self.veil.0; f.visor[3] = self.veil.1 }
         let fresh = self.mips();
         self.eng.prepare(e, &mut self.desk.world, &shot, fresh);
         self.desk.fit(&self.eng, (port[2] * self.quality) as u32, (port[3] * self.quality) as u32);
