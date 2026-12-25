@@ -86,10 +86,11 @@ pub struct Shot {
     /// uv, radius, strength
     pub drops: [[f32; 4]; 8],
     pub water_steps: u32,
-    pub ui: Vec<UiQuad>,
     pub bloom: f32,
     pub grain: f32,
     pub vignette: f32,
+    /// Whether the floor is in view and has to mirror her.
+    pub floor: bool,
 }
 
 struct Tex { tex: Texture, view: TextureView, mips: Vec<TextureView>, w: u32, h: u32 }
@@ -116,6 +117,8 @@ fn make(d: &Device, label: &str, w: u32, h: u32, format: TextureFormat, mips: u3
     let level = |i| tex.create_view(&TextureViewDescriptor { base_mip_level: i, mip_level_count: Some(1), ..Default::default() });
     Tex { view, mips: (0..mips).map(level).collect(), tex, w, h }
 }
+
+pub struct Picture { pub tex: Texture, pub view: TextureView, pub w: u32, pub h: u32 }
 
 /// Size-dependent targets for one output.
 pub struct Stage {
@@ -158,6 +161,7 @@ struct Pipes {
     half: RenderPipeline,
     bright: RenderPipeline,
     up: RenderPipeline,
+    nv12: RenderPipeline,
 }
 
 struct Out { fin: RenderPipeline, desk: RenderPipeline, desk_over: RenderPipeline, ui: RenderPipeline }
@@ -268,6 +272,7 @@ impl Engine {
             dust: k.pipe("dust", &fwp, dm, "vs_dust", "fs_dust", &ib, HDR, Some(ALPHA), test, None, SAMPLES, true),
             water: k.pipe("water", &fp, pm, "vs_full", "fs_water", &[], HDR, None, None, None, 1, false),
             down: k.pipe("down", &fp, pm, "vs_full", "fs_down", &[], HDR, None, None, None, 1, false),
+            nv12: k.pipe("nv12", &fp, pm, "vs_full", "fs_nv12", &[], TextureFormat::Rgba8Unorm, None, None, None, 1, false),
             half: k.pipe("half", &fp, pm, "vs_full", "fs_half", &[], HDR, None, None, None, 1, false),
             bright: k.pipe("bright", &fp, pm, "vs_full", "fs_bright", &[], HDR, None, None, None, 1, false),
             up: k.pipe("up", &fp, pm, "vs_full", "fs_up", &[], HDR, Some(BlendState { color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add }, alpha: BlendComponent::REPLACE }), None, None, 1, false),
@@ -360,6 +365,7 @@ impl Engine {
         let t = self.daw_target(w, h, bgra).clone();
         self.write(&t, w, h, 4, px);
     }
+    pub fn daw_size(&self) -> Option<(u32, u32)> { self.daw.as_ref().map(|d| (d.w, d.h)) }
     pub fn has_daw(&self) -> bool { self.daw.is_some() }
     pub fn drop_daw(&mut self) { self.daw = None }
 
@@ -472,7 +478,8 @@ impl Engine {
     /// Renders the shot. `port` limits it to a rectangle of the target (x, y, w, h in pixels).
     pub fn draw(&mut self, e: &mut CommandEncoder, st: &Stage, w: &World, s: &Shot, to: &TextureView, format: TextureFormat, port: Option<[f32; 4]>) {
         self.out(format);
-        let transparent = s.frame.scene[0] < 0.5;
+        let on_desk = s.frame.scene[0] < 0.5;
+        let transparent = on_desk && s.frame.water[3] < 0.5;
         let fg = self.frame_group(&s.frame);
         let poses: Vec<BindGroup> = s.cast.iter().map(|a| self.pose_group(a, false)).collect();
         let ghosts: Vec<BindGroup> = s.echoes.iter().map(|a| self.pose_group(a, false)).collect();
@@ -480,7 +487,8 @@ impl Engine {
         let bare = self.textures(&self.l_world, &self.world_views(w, b));
 
         // the double in the floor
-        if !transparent {
+        let mirrored = !on_desk && s.floor;
+        if mirrored {
             let mut p = pass(e, "mirror", &st.mirror.mips[0], None, CLEAR, Some(&st.mirror_depth.view));
             p.set_pipeline(&self.pipes.mirror);
             p.set_bind_group(0, &fg, &[]);
@@ -493,7 +501,7 @@ impl Engine {
             drop(p);
             self.mip_chain(e, &fg, &st.mirror, &self.pipes.half);
         }
-        let world = self.textures(&self.l_world, &self.world_views(w, if transparent { b } else { &st.mirror.view }));
+        let world = self.textures(&self.l_world, &self.world_views(w, if !mirrored { b } else { &st.mirror.view }));
 
         // where she starts and where she ends
         for (pipe, t) in [(&self.pipes.shape_front, &st.front), (&self.pipes.shape_back, &st.back)] {
@@ -582,15 +590,28 @@ impl Engine {
         p.draw(0..3, 0..1);
     }
 
+    /// A colour target that can also be drawn from.
+    pub fn picture(&self, w: u32, h: u32) -> Picture {
+        let t = make(&self.device, "picture", w, h, TextureFormat::Rgba8Unorm, 1, 1, TextureUsages::COPY_SRC);
+        Picture { tex: t.tex, view: t.view, w, h }
+    }
+
+    /// Packs a finished picture into NV12 for the video encoder: `to` is w/4 by h*3/2, RGBA8.
+    pub fn pack_nv12(&self, e: &mut CommandEncoder, frame: &Frame, from: &TextureView, to: &TextureView, w: u32, h: u32) {
+        let fg = self.frame_group(frame);
+        let g = self.post_group(PostRaw { a: [w as f32, h as f32, 0.0, 0.0], ..Default::default() }, from, &self.black.view);
+        self.screen_pass(e, &self.pipes.nv12, to, CLEAR, &[&fg, &g]);
+    }
+
     /// Interface quads, in pixels of a `w` x `h` target.
-    pub fn draw_ui(&mut self, e: &mut CommandEncoder, frame: &Frame, quads: &[UiQuad], to: &TextureView, format: TextureFormat, w: u32, h: u32) {
+    pub fn draw_ui(&mut self, e: &mut CommandEncoder, frame: &Frame, quads: &[UiQuad], pictures: Option<&TextureView>, to: &TextureView, format: TextureFormat, w: u32, h: u32) {
         if quads.is_empty() { return }
         self.out(format);
         let vb = self.device.create_buffer(&BufferDescriptor { label: Some("ui"), size: std::mem::size_of_val(quads) as u64, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
         self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(quads));
         let fg = self.frame_group(frame);
         let p = PostRaw { a: [1.0 / w as f32, 1.0 / h as f32, 0.0, 0.0], ..Default::default() };
-        let g = self.post_group(p, self.glyphs.as_ref().map_or(&self.black.view, |t| &t.view), &self.black.view);
+        let g = self.post_group(p, self.glyphs.as_ref().map_or(&self.black.view, |t| &t.view), pictures.unwrap_or(&self.black.view));
         let mut p = pass(e, "ui", to, None, LoadOp::Load, None);
         p.set_pipeline(&self.outs[&format].ui);
         p.set_bind_group(0, &fg, &[]);

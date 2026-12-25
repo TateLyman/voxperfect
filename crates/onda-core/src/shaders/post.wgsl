@@ -130,7 +130,14 @@ fn vs_ui(v: UIn, @builtin(vertex_index) k: u32) -> UOut {
 @fragment
 fn fs_ui(i: UOut) -> @location(0) vec4f {
     var a = 1.0;
-    if (i.shape.x > 0.5) {
+    if (i.shape.x > 2.5) {
+        // live picture, corners cut to the button
+        let q = abs(i.p) - i.half + i.shape.y;
+        let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - i.shape.y;
+        let c = textureSampleLevel(src2, samp, i.uv, 0.0).rgb * i.col.rgb;
+        let k = clamp(0.5 - d, 0.0, 1.0) * i.col.a;
+        return vec4f(c * k, k);
+    } else if (i.shape.x > 0.5) {
         a = textureSampleLevel(src, samp, i.uv, 0.0).r;
     } else {
         let q = abs(i.p) - i.half + i.shape.y;
@@ -140,4 +147,21 @@ fn fs_ui(i: UOut) -> @location(0) vec4f {
     }
     let al = i.col.a * a;
     return vec4f(i.col.rgb * al, al);
+}
+
+// NV12 for the video encoder, BT.709 studio range, four bytes to a texel: luma rows, then chroma
+fn yuv(p: vec2f) -> vec3f {
+    let c = textureSampleLevel(src, samp, p / post.a.xy, 0.0).rgb;
+    let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    return vec3f(16.0 / 255.0 + y * 219.0 / 255.0, 128.0 / 255.0 + (c.b - y) / 1.8556 * 224.0 / 255.0, 128.0 / 255.0 + (c.r - y) / 1.5748 * 224.0 / 255.0);
+}
+@fragment
+fn fs_nv12(i: FullOut) -> @location(0) vec4f {
+    let q = floor(i.pos.xy);
+    if (q.y < post.a.y) {
+        let p = vec2f(q.x * 4.0 + 0.5, q.y + 0.5);
+        return vec4f(yuv(p).x, yuv(p + vec2f(1.0, 0.0)).x, yuv(p + vec2f(2.0, 0.0)).x, yuv(p + vec2f(3.0, 0.0)).x);
+    }
+    let p = vec2f(q.x * 4.0 + 1.0, (q.y - post.a.y) * 2.0 + 1.0);
+    return vec4f(yuv(p).yz, yuv(p + vec2f(2.0, 0.0)).yz);
 }

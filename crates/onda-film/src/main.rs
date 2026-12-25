@@ -36,6 +36,7 @@ fn main() {
     let (device, queue) = pollster::block_on(ad.request_device(&DeviceDescriptor { required_limits: Limits::downlevel_webgl2_defaults().using_resolution(ad.limits()), ..Default::default() })).expect("device");
     let mut show = Show::new(rate);
     let mut eng = Engine::new(device.clone(), queue.clone(), show.dance.rig());
+    if opt("--ui").is_some() { return editor(eng, show, audio, w, h, at, bpm, &opt, &num) }
     show.wear(num("--fit", 0.0) as usize);
     show.look.accent = num("--accent", 0.0) as usize;
     show.look.crew = num("--crew", 1.0) as usize;
@@ -49,7 +50,7 @@ fn main() {
     let (tw, th) = (2048usize, 1158usize);
     let ty = Type::new();
     let safe = num("--safe", (0.335 * w as f32 / h as f32).clamp(0.2, 0.72));
-    let bits = ty.wall(tw, th, &opt("--title").unwrap_or("Onda".into()), &opt("--left").unwrap_or("Midnight v7".into()), &opt("--right").unwrap_or("140 BPM  F min".into()), safe);
+    let (bits, _) = ty.wall(tw, th, &opt("--title").unwrap_or("Onda".into()), &opt("--left").unwrap_or("Midnight v7".into()), &opt("--right").unwrap_or("140 BPM".into()), safe, if w > h { 0.24 } else { 0.46 });
     eng.set_wall_type(&mut world, tw as u32, th as u32, &bits);
     let mut daw = (set != Set::Studio).then(|| StandIn::new(if set == Set::Desk { w as usize } else { 1920 }, if set == Set::Desk { h as usize } else { 1080 }));
 
@@ -127,4 +128,72 @@ fn main() {
         }
     }
     eprintln!("{n} frames, {:.2} s each", t0.elapsed().as_secs_f32() / n.max(1) as f32);
+}
+
+/// The plugin window, rendered offline: --ui 1 --size 1180x776 --at 8 --still ui.png
+#[allow(clippy::too_many_arguments)]
+fn editor(eng: Engine, show: Show, audio: Option<Wav>, w: u32, h: u32, at: f32, bpm: f64, opt: &dyn Fn(&str) -> Option<String>, num: &dyn Fn(&str, f32) -> f32) {
+    use onda_core::{booth::Booth, console::*};
+    let mut b = Booth::new(eng, show, Type::new());
+    let mut s = Settings { title: opt("--title").unwrap_or_default(), by: opt("--left").unwrap_or_default(), ..Default::default() };
+    s.stage = num("--stage", 1.0) as usize;
+    s.format = num("--format", 0.0) as usize;
+    s.panel = num("--panel", 1.0) > 0.5;
+    s.on_daw = num("--stand", 0.0) > 0.5;
+    s.look.fit = num("--fit", 0.0) as usize;
+    s.look.accent = num("--accent", 0.0) as usize;
+    s.look.crew = num("--crew", 1.0) as usize;
+    b.console.scale = num("--scale", 1.0);
+    let mut daw = StandIn::new(1920, 1080);
+    let target = b.eng.picture(w, h);
+    let fps = 60.0;
+    let last = (at * fps) as i64;
+    let mut fed = 0;
+    for i in 0..=last {
+        let t = i as f32 / fps;
+        if let Some(a) = &audio {
+            let e = ((t * a.rate) as usize).min(a.l.len());
+            b.show.ears.feed(&a.l[fed..e], &a.r[fed..e]);
+            fed = e;
+        }
+        b.apply(&s);
+        b.show.tick(1.0 / fps, Beat { playing: audio.is_some(), ppq: t as f64 * bpm / 60.0, bpm });
+        if i < last - 12 { continue }
+        daw.update(t as f64 * bpm / 60.0, &b.show.heard, &b.show.ears.wave);
+        b.eng.upload_daw(1920, 1080, false, &daw.px);
+        b.daw_changed();
+        b.console.input(Input::Move(num("--mx", -1.0), num("--my", -1.0)), &mut s, None);
+        let note = opt("--note").unwrap_or_default();
+        let st = Status { tape: match num("--tape", 0.0) as i32 { 1 => Tape::Armed, 2 => Tape::Rolling(12.4), _ => Tape::Idle }, project: "Midnight v7", step: Some((6, 3)), daw_seen: true, note: &note, note_opens: true, time: t, can_stand: true, can_record: true };
+        if num("--type", 0.0) > 0.5 && i == last - 1 {
+            // click whatever is under the mouse and type into it
+            b.console.input(Input::Down(num("--mx", 0.0), num("--my", 0.0)), &mut s, None);
+            for c in "Neve".chars() { b.console.input(Input::Char(c), &mut s, None); }
+        }
+        let mut e = b.eng.device.create_command_encoder(&Default::default());
+        b.draw_editor(&mut e, &s, &st, &target.view, TextureFormat::Rgba8Unorm, w, h, 1.0 / fps);
+        b.eng.queue.submit([e.finish()]);
+        b.eng.device.poll(PollType::wait_indefinitely()).unwrap();
+    }
+    let px = grab(&b.eng, &target);
+    save(&opt("--still").expect("--still"), w, h, &px);
+}
+
+fn grab(eng: &Engine, t: &Picture) -> Vec<u8> {
+    let pitch = (t.w * 4).next_multiple_of(256);
+    let buf = eng.device.create_buffer(&BufferDescriptor { label: None, size: (pitch * t.h) as u64, usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ, mapped_at_creation: false });
+    let mut e = eng.device.create_command_encoder(&Default::default());
+    e.copy_texture_to_buffer(TexelCopyTextureInfo { texture: &t.tex, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All }, TexelCopyBufferInfo { buffer: &buf, layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pitch), rows_per_image: Some(t.h) } }, Extent3d { width: t.w, height: t.h, depth_or_array_layers: 1 });
+    eng.queue.submit([e.finish()]);
+    buf.slice(..).map_async(MapMode::Read, |r| r.unwrap());
+    eng.device.poll(PollType::wait_indefinitely()).unwrap();
+    let m = buf.slice(..).get_mapped_range().unwrap();
+    (0..t.h).flat_map(|r| m[(r * pitch) as usize..][..(t.w * 4) as usize].to_vec()).collect()
+}
+
+fn save(p: &str, w: u32, h: u32, px: &[u8]) {
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(p).unwrap()), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(px).unwrap();
 }

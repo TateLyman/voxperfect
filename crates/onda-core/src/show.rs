@@ -124,8 +124,10 @@ pub struct Show {
     accent: Vec3,
     burst: f32,
     waves: f32,
-    pending: Vec<(Vec3, f32, f32)>, // world position, radius (m), strength
+    /// Hits on the surface this tick: where (world), radius (m), strength.
+    landed: Vec<(Vec3, f32, f32)>,
     clock: f32,
+    steps: u32,
     shot_at: (i64, f32),
     visor: [f32; 3],
 }
@@ -148,7 +150,7 @@ impl Show {
         Show {
             dance, ears: Ears::new(sample_rate), look: Look::default(), direction: Direction::default(), heard: Heard::default(),
             beat: Beat { playing: false, ppq: 0.0, bpm: 120.0 }, time: 0.0, mats: wardrobe(0, accent), worn: 0, accent: accent.into(),
-            burst: 0.0, waves: 0.0, pending: vec![], clock: 0.0, shot_at: (i64::MIN, 0.0),
+            burst: 0.0, waves: 0.0, landed: vec![], clock: 0.0, steps: 0, shot_at: (i64::MIN, 0.0),
             visor: [(lo.y + hi.y) * 0.5, (hi.y - lo.y) * 0.5, hi.x],
         }
     }
@@ -157,6 +159,7 @@ impl Show {
     pub fn tick(&mut self, dt: f32, beat: Beat) {
         self.time += dt;
         self.beat = beat;
+        self.landed.clear();
         let h = self.ears.listen(dt);
         self.heard = h;
         self.dance.step(dt, beat, &h, &self.direction);
@@ -177,15 +180,18 @@ impl Show {
         let low = if body.feet[0].y < body.feet[1].y { body.feet[0] } else { body.feet[1] };
         let hips = body.hips;
         if self.waves > 0.01 {
-            if h.kick_hits > 0 { self.pending.push((low, 0.11, (0.55 + 0.75 * h.kick_force) * self.waves)) }
-            if h.snare_hits > 0 { self.pending.push((if low == body.feet[0] { body.feet[1] } else { body.feet[0] }, 0.045, 0.30 * self.waves)) }
-            if h.drop_hits > 0 { self.pending.push((hips, 0.42, 2.2 * self.waves)) }
+            if h.kick_hits > 0 { self.landed.push((low, 0.11, (0.55 + 0.75 * h.kick_force) * self.waves)) }
+            if h.snare_hits > 0 { self.landed.push((if low == body.feet[0] { body.feet[1] } else { body.feet[0] }, 0.045, 0.30 * self.waves)) }
+            if h.drop_hits > 0 { self.landed.push((hips, 0.42, 2.2 * self.waves)) }
             if h.bass > 0.25 {
                 let hum = (self.time * std::f32::consts::TAU * 6.5).sin();
-                self.pending.push((low, 0.10, hum * 0.075 * h.bass * self.waves));
+                self.landed.push((low, 0.10, hum * 0.075 * h.bass * self.waves));
             }
         }
-        self.clock += dt;
+        // fixed-rate water, so ripples travel at the same speed at any frame rate
+        self.clock = (self.clock + dt).min(0.08);
+        self.steps = ((self.clock * 300.0) as u32).min(12);
+        self.clock -= self.steps as f32 / 300.0;
     }
 
     /// Changing clothes by hand cancels whatever the drops did.
@@ -194,13 +200,6 @@ impl Show {
         self.worn = 0;
     }
     pub fn wearing(&self) -> usize { (self.look.fit + self.worn) % FITS.len() }
-
-    /// Water steps owed since the last call, so ripples move at the same speed at any frame rate.
-    fn water_steps(&mut self) -> u32 {
-        let n = (self.clock * 300.0) as u32;
-        self.clock -= n as f32 / 300.0;
-        n.min(12)
-    }
 
     fn light(&self, dir: Vec3, power: f32, w: f32, h: f32, tilt: f32, col: [f32; 3]) -> [[f32; 4]; 4] {
         let d = dir.normalize();
@@ -315,11 +314,7 @@ impl Show {
         f.wall2 = [2.6, 1.0, 5.5, 3.5];
         f.water = [0.0, 0.0, 0.0, 1.0];
         Self::shadows(&mut f, Vec3::ZERO, 2.4);
-        let mut s = self.shot(f, Vec3::ZERO, 0.10, 0.012, 0.10);
-        s.drops = [[0.0; 4]; 8];
-        s.water_steps = 0;
-        self.pending.clear();
-        s
+        self.shot(f, Vec3::ZERO, 0.10, 0.012, 0.10)
     }
 
     /// The live DAW as a wall of light behind her, and a camera that cuts on the bar.
@@ -407,18 +402,50 @@ impl Show {
         (s, [x0, y0, cw, ch], whole)
     }
 
-    fn shot(&self, frame: Frame, place: Vec3, bloom: f32, grain: f32, vignette: f32) -> Shot {
-        Shot { frame, cast: self.cast(place), echoes: self.echoes(place), drops: [[0.0; 4]; 8], water_steps: 0, ui: vec![], bloom, grain, vignette }
+    /// The same picture with the DAW included, for recording and preview. `crop` is the part of
+    /// the window to show (x, y, w, h in window pixels) and fills a `w` x `h` target.
+    pub fn desk_solid(&mut self, spot: Spot, crop: [f32; 4], w: f32, h: f32) -> Shot {
+        let (mut s, _, whole) = self.desk(spot, true);
+        let mut f = whole;
+        let (sx, sy) = (spot.w / crop[2], spot.h / crop[3]);
+        let m = Mat4::from_cols(Vec4::new(sx, 0.0, 0.0, 0.0), Vec4::new(0.0, sy, 0.0, 0.0), Vec4::Z,
+            Vec4::new(sx - 1.0 - 2.0 * crop[0] / crop[2], -(sy - 1.0) + 2.0 * crop[1] / crop[3], 0.0, 1.0));
+        let (eye, fwd) = (Vec3::from_slice(&f.eye[..3]), Vec3::from_slice(&f.fwd[..3]));
+        let focus = eye + fwd * f.fwd[3];
+        let vp = m * Mat4::from_cols_array_2d(&f.view_proj);
+        self.view(&mut f, vp, eye, fwd, w, h, focus);
+        f.water[3] = 1.0;
+        s.frame = f;
+        s
     }
 
-    fn pour(&mut self, s: &mut Shot, uv: impl Fn(Vec3) -> Vec2, tall: f32) {
-        s.water_steps = self.water_steps();
-        if s.water_steps == 0 { return }
-        let n = self.pending.len().min(8);
-        for (d, (p, r, k)) in s.drops.iter_mut().zip(self.pending.drain(..n)) {
+    /// A small head-and-shoulders picture of her in one outfit, for the wardrobe buttons.
+    pub fn portrait(&self, fit: usize, w: f32, h: f32) -> Shot {
+        let mut f = self.base(Set::Studio, false);
+        for (i, m) in wardrobe(fit, self.accent.into()).iter().enumerate() { f.mats[i * 4..i * 4 + 4].copy_from_slice(m) }
+        let head = self.dance.past(0.0).expect("stepped").head;
+        let at = Vec3::new(head.x, head.y - 0.24, head.z);
+        let fov = 0.30f32;
+        self.lens(&mut f, at + Vec3::new(0.0, 0.02, 0.98 / (2.0 * (fov / 2.0).tan())), at, fov, 0.0, w, h, head);
+        f.wall = [0.0, 1.62, -1.9, 4.6];
+        f.wall2 = [2.6, 1.0, 5.5, 3.5];
+        Self::shadows(&mut f, Vec3::ZERO, 2.4);
+        let mut s = self.shot(f, Vec3::ZERO, 0.0, 0.0, 0.0);
+        s.cast.drain(..s.cast.len() - 1);
+        s.echoes.clear();
+        s.floor = false;
+        s
+    }
+
+    fn shot(&self, frame: Frame, place: Vec3, bloom: f32, grain: f32, vignette: f32) -> Shot {
+        Shot { frame, cast: self.cast(place), echoes: self.echoes(place), drops: [[0.0; 4]; 8], water_steps: 0, bloom, grain, vignette, floor: true }
+    }
+
+    fn pour(&self, s: &mut Shot, uv: impl Fn(Vec3) -> Vec2, tall: f32) {
+        s.water_steps = self.steps.max(!self.landed.is_empty() as u32);
+        for (d, &(p, r, k)) in s.drops.iter_mut().zip(&self.landed) {
             let u = uv(p);
             *d = [u.x, u.y, (r / tall).max(0.010), k];
         }
-        self.pending.clear();
     }
 }

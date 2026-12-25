@@ -1,11 +1,15 @@
 //! Type: the wall lettering and the interface glyph atlas.
 use fontdue::{Font, FontSettings};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Face { Wall, Text, Label }
 
-pub struct Type { faces: [Font; 3] }
+/// Finds a system font for characters Archivo does not have (Cyrillic, Japanese, ...).
+pub type Finder = fn(char) -> Option<(Vec<u8>, u32)>;
+
+pub struct Type { faces: [Font; 3], extra: Mutex<Vec<&'static Font>>, missing: Mutex<HashSet<char>>, finder: Option<Finder> }
 
 impl Default for Type { fn default() -> Self { Self::new() } }
 
@@ -16,15 +20,31 @@ impl Type {
             f(include_bytes!("../../../assets/archivo-wall.ttf")),
             f(include_bytes!("../../../assets/archivo-text.ttf")),
             f(include_bytes!("../../../assets/archivo-label.ttf")),
-        ] }
+        ], extra: Mutex::new(vec![]), missing: Mutex::new(HashSet::new()), finder: None }
     }
-    pub fn face(&self, f: Face) -> &Font { &self.faces[f as usize] }
+    pub fn with_finder(finder: Finder) -> Type { Type { finder: Some(finder), ..Type::new() } }
+
+    /// Archivo when it has the character, otherwise a system font that does.
+    pub fn face(&self, f: Face, c: char) -> &Font {
+        let own = &self.faces[f as usize];
+        if c <= ' ' || own.lookup_glyph_index(c) != 0 { return own }
+        let mut extra = self.extra.lock().unwrap();
+        if let Some(e) = extra.iter().find(|e| e.lookup_glyph_index(c) != 0) { return e }
+        let Some(find) = self.finder else { return own };
+        if !self.missing.lock().unwrap().insert(c) { return own }
+        let Some((data, index)) = find(c) else { return own };
+        match Font::from_bytes(data, FontSettings { scale: 60.0, collection_index: index, ..Default::default() }) {
+            // kept for the life of the process: at most a handful of fonts, on demand
+            Ok(font) => { let font: &'static Font = Box::leak(Box::new(font)); extra.push(font); font }
+            Err(_) => own,
+        }
+    }
 
     pub fn width(&self, f: Face, px: f32, track: f32, s: &str) -> f32 {
-        let font = self.face(f);
         let mut w = 0.0;
         let mut last = None;
         for c in s.chars() {
+            let font = self.face(f, c);
             if let Some(l) = last { w += font.horizontal_kern(l, c, px).unwrap_or(0.0) }
             w += font.metrics(c, px).advance_width + track * px;
             last = Some(c);
@@ -35,10 +55,10 @@ impl Type {
     /// Draws into an 8-bit coverage bitmap. `y` is the baseline.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, out: &mut [u8], w: usize, h: usize, f: Face, px: f32, track: f32, x: f32, y: f32, s: &str) {
-        let font = self.face(f);
         let mut pen = x;
         let mut last = None;
         for c in s.chars() {
+            let font = self.face(f, c);
             if let Some(l) = last { pen += font.horizontal_kern(l, c, px).unwrap_or(0.0) }
             last = Some(c);
             let (m, bits) = font.rasterize(c, px);
@@ -58,8 +78,10 @@ impl Type {
     }
 
     /// The studio wall: a title as large as the paper allows, with a caption line set under it.
-    /// `safe` is the fraction of the wall's width that the camera can see.
-    pub fn wall(&self, w: usize, h: usize, title: &str, left: &str, right: &str, safe: f32) -> Vec<u8> {
+    /// `safe` is the fraction of the wall's width that the camera can see, `room_h` the fraction of
+    /// its height the title may take.
+    /// Also returns where the title and the left caption sit, as x0, y0, x1, y1 fractions of the wall.
+    pub fn wall(&self, w: usize, h: usize, title: &str, left: &str, right: &str, safe: f32, room_h: f32) -> (Vec<u8>, [[f32; 4]; 2]) {
         let mut out = vec![0u8; w * h];
         let title = title.trim().to_uppercase();
         let room = w as f32 * safe;
@@ -78,7 +100,7 @@ impl Type {
             }
             if lines.len() > 3 { continue }
             let widest = lines.iter().map(|l| self.width(Face::Wall, 100.0, -0.045, l)).fold(1.0, f32::max);
-            let px = (room / widest * 100.0).min(h as f32 * 0.66 / (lines.len() as f32 * 0.80));
+            let px = (room / widest * 100.0).min(h as f32 * room_h / (lines.len() as f32 * 0.80));
             if px > best.0 { best = (px, lines) }
         }
         let (px, lines) = best;
@@ -94,7 +116,10 @@ impl Type {
         self.draw(&mut out, w, h, Face::Label, cap, 0.0, x0 + px * 0.045, y, left);
         let rw = self.width(Face::Label, cap, 0.0, right);
         self.draw(&mut out, w, h, Face::Label, cap, 0.0, x0 + room - rw - px * 0.03, y, right);
-        out
+        let (fw, fh) = (w as f32, h as f32);
+        let top = h as f32 * 0.50 - block * 0.5;
+        let spots = [[x0 / fw, top / fh, (x0 + room) / fw, (top + block) / fh], [x0 / fw, (y - cap * 1.6) / fh, (x0 + room * 0.45) / fw, (y + cap * 0.9) / fh]];
+        (out, spots)
     }
 }
 
@@ -117,7 +142,7 @@ impl Atlas {
 
     fn glyph(&mut self, t: &Type, f: Face, px: u32, c: char) -> Glyph {
         if let Some(g) = self.map.get(&(f, px, c)) { return *g }
-        let (m, bits) = t.face(f).rasterize(c, px as f32);
+        let (m, bits) = t.face(f, c).rasterize(c, px as f32);
         if self.at.0 + m.width + 1 >= self.size { self.at = (1, self.at.1 + self.at.2 + 1, 0) }
         if self.at.1 + m.height + 1 >= self.size {
             self.bits.fill(0);
@@ -147,7 +172,7 @@ impl Atlas {
         let mut pen = x;
         let mut last = None;
         for c in s.chars() {
-            if let Some(l) = last { pen += t.face(f).horizontal_kern(l, c, px).unwrap_or(0.0) }
+            if let Some(l) = last { pen += t.face(f, c).horizontal_kern(l, c, px).unwrap_or(0.0) }
             last = Some(c);
             let g = self.glyph(t, f, size, c);
             if g.w > 0.0 {
