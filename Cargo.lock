@@ -683,6 +683,7 @@ dependencies = [
  "fontdue",
  "glam",
  "naga",
+ "pollster",
  "wgpu",
 ]
 

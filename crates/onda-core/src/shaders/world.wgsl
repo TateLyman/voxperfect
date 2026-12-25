@@ -253,7 +253,7 @@ fn fs_own(i: FullOut) -> @location(0) vec4f {
         let r = ray_at(i.uv);
         let k = desk(r.o + r.d * ((f.wall.z - r.o.z) / min(r.d.z, -1e-4)));
         if (f.water.w > 0.5) { return vec4f(k.colour, 1.0); }
-        return k.own * veiled(i.pos.xy);
+        return k.own;   // the veil is laid over the finished picture, in window pixels
     }
     return vec4f(backdrop(i.uv), 1.0);
 }

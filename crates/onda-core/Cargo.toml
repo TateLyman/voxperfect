@@ -11,3 +11,5 @@ fontdue = "0.9"
 
 [dev-dependencies]
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out", "hlsl-out", "msl-out"] }
+pollster = "0.4"
+wgpu = { workspace = true, features = ["vulkan", "dx12", "metal"] }

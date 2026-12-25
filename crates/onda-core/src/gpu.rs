@@ -647,7 +647,7 @@ fn fs_desk(i: FullOut) -> @location(0) vec4f {
     let r = ray_at(i.uv);
     let o = desk(r.o + r.d * ((f.wall.z - r.o.z) / min(r.d.z, -1e-4))).own;
     let a = clamp(o.a, 0.0, 1.0);
-    return vec4f(enc1(o.rgb / max(a, 1e-3)) * a, a);
+    return vec4f(enc1(o.rgb / max(a, 1e-3)) * a, a) * veiled(i.pos.xy);
 }
 ";
 
