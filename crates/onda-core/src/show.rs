@@ -133,6 +133,16 @@ pub struct Show {
     visor: [f32; 3],
 }
 
+/// The longest frame the water keeps up with, in seconds.
+const LATEST: f32 = 0.08;
+
+/// How hard a held bass note pushes the water during the last `dt` seconds. Summed over the frame,
+/// so the push is the same however many frames there are.
+fn hum(t: f32, dt: f32) -> f32 {
+    const W: f32 = std::f32::consts::TAU * 6.5;
+    4.5 * ((W * (t - dt)).cos() - (W * t).cos()) / W
+}
+
 impl Show {
     pub fn new(sample_rate: f32) -> Show {
         let dance = Dance::new();
@@ -184,17 +194,19 @@ impl Show {
             if h.kick_hits > 0 { self.landed.push((low, 0.11, (0.55 + 0.75 * h.kick_force) * self.waves)) }
             if h.snare_hits > 0 { self.landed.push((if low == body.feet[0] { body.feet[1] } else { body.feet[0] }, 0.045, 0.30 * self.waves)) }
             if h.drop_hits > 0 { self.landed.push((hips, 0.42, 2.2 * self.waves)) }
-            if h.bass > 0.25 {
-                let hum = (self.time * std::f32::consts::TAU * 6.5).sin();
-                self.landed.push((low, 0.10, hum * 0.075 * h.bass * self.waves));
-            }
+            if h.bass > 0.25 { self.landed.push((low, 0.10, hum(self.time, dt) * h.bass * self.waves)) }
         }
         if std::mem::take(&mut self.splash) { self.landed.push((hips, 0.42, 2.6)) }
-        // fixed-rate water, so ripples travel at the same speed at any frame rate
-        self.clock = (self.clock + dt).min(0.08);
-        self.steps = ((self.clock * 300.0) as u32).min(12);
+        // fixed-rate water, so ripples travel at the same speed at any frame rate; where that is too
+        // much to catch up on, the hits get weaker in step, or they would pile up
+        if dt > LATEST { for l in &mut self.landed { l.2 *= LATEST / dt } }
+        self.clock = (self.clock + dt).min(LATEST);
+        self.steps = (self.clock * 300.0) as u32;
         self.clock -= self.steps as f32 / 300.0;
     }
+
+    #[cfg(test)]
+    fn water(&self) -> (u32, f32) { (self.steps, self.landed.iter().map(|l| l.2.abs()).sum()) }
 
     /// Come apart now, whatever the music does.
     pub fn dust(&mut self) { self.burst = 1.0 }
@@ -455,5 +467,31 @@ impl Show {
             let u = uv(p);
             *d = [u.x, u.y, (r / tall).max(0.010), k];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn water_does_not_care_about_the_frame_rate() {
+        // the same half swing of a bass note, cut into few or many frames
+        let half = 0.5 / 6.5;
+        let whole = |n: u32| (1..=n).map(|i| hum(half * i as f32 / n as f32, half / n as f32)).sum::<f32>();
+        for n in [1, 2, 5, 11, 18] { assert!((whole(n) - whole(5)).abs() < 1e-4, "{n} frames: {} not {}", whole(n), whole(5)) }
+        // a second of water is a second of water
+        for fps in [13u32, 24, 60, 144, 240] {
+            let mut s = Show::new(48000.0);
+            let mut n = 0;
+            for i in 0..fps { s.tick(1.0 / fps as f32, Beat { playing: true, ppq: i as f64 / fps as f64 * 2.0, bpm: 120.0 }); n += s.water().0 }
+            assert!((298..=300).contains(&n), "{fps} fps: {n} steps");
+        }
+        // far too slow a machine: less water, and hits that shrink with it
+        let mut s = Show::new(48000.0);
+        s.splash(); s.tick(1.0 / 60.0, Beat { playing: false, ppq: 0.0, bpm: 120.0 });
+        let full = s.water().1;
+        s.splash(); s.tick(0.16, Beat { playing: false, ppq: 0.0, bpm: 120.0 });
+        assert!((s.water().1 - full * 0.5).abs() < 0.01);
     }
 }

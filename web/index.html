@@ -22,6 +22,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
 input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 input[type=number]{width:92px;cursor:text;padding:0 10px}
 #bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:14px max(3vw,16px);background:var(--paper);border-bottom:1.5px solid var(--line)}
+.bpm{display:flex;align-items:center;gap:10px}
 #bar output{color:var(--soft);font-size:15px;margin-inline-start:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 #chips{display:none;flex-wrap:wrap;gap:8px;padding:0 max(3vw,16px) 14px}
 #chips button{padding:0 14px;font-size:15px}
@@ -43,16 +44,16 @@ code{font:inherit;font-weight:700;overflow-wrap:anywhere}
 @media(max-width:820px){.sets,.two{grid-template-columns:minmax(0,1fr)}}
 </style></head><body>
 <section id="stage" aria-label="Live plugin window"><canvas id="c" tabindex="0"></canvas><div id="wait"><span id="msg">Loading the dancer</span><progress id="got" max="1" value="0"></progress></div></section>
-<div id="bar"><button id="play" disabled>Play</button><label class="file" for="own"><input type="file" id="own" accept="audio/*">Use your own track</label><label for="bpm">BPM</label><input type="number" id="bpm" min="40" max="260" step="0.01" value="140"><output id="now">Midnight v7</output></div>
+<div id="bar"><button id="play" disabled>Play</button><label class="file" for="own"><input type="file" id="own" accept="audio/*">Use your own track</label><label class="bpm">BPM<input type="number" id="bpm" min="40" max="260" step="0.01" value="140"></label><output id="now">Midnight v7</output></div>
 <div id="chips"></div>
 <main>
 <h1>She stands on FL Studio and dances to your beat</h1>
-<p class="lead">Above is the plugin itself, running in your browser. Press Play, then try the outfits, the sets and the crew. Kicks and 808s land where her feet are, and the drop is found by listening, not by a marker you have to place.</p>
+<p class="lead">Above are the plugin’s own renderer and controls, running in your browser. Press Play, then try the outfits, the sets and the crew. Kicks and 808s land where her feet are, and the drop is found by listening, not by a marker you have to place.</p>
 <video id="film" controls playsinline preload="metadata" poster="poster.jpg" src="film.mp4"></video>
 <div class="sets">
 <figure><img src="desk.jpg" alt="Glass dancer standing on a DAW window whose mixer bends in ripples"><figcaption><b>FL Studio</b>She stands on the real window. Your playlist shows through her, and the low end sends waves across it.</figcaption></figure>
 <figure><img src="cinema.jpg" alt="Three chrome dancers in front of a giant DAW screen over black water"><figcaption><b>Cinema</b>Your project becomes a wall of light over black water, with a camera that cuts on the bar.</figcaption></figure>
-<figure><img src="studio.jpg" alt="Five dancers in red in front of a large title"><figcaption><b>Studio</b>Title, name and tempo on the wall. The title comes from your project; click it to change it.</figcaption></figure>
+<figure><img src="studio.jpg" alt="A pearl dancer with blue headphones in front of the title Midnight V7 in huge type"><figcaption><b>Studio</b>Title, name and tempo on the wall. The title comes from your project; click it to change it.</figcaption></figure>
 </div>
 <div class="two">
 <section><h2>Put it in FL Studio</h2><ol>
@@ -111,22 +112,38 @@ async function load(bytes, title) {
   L = buf.getChannelData(0); R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
   app.track(buf.sampleRate, title); $('now').textContent = title;
 }
-// tempo and first beat from the rhythm of the low end
-function tempo() {
-  const hop = 512, n = Math.min(Math.floor(L.length / hop), 8000), e = new Float32Array(n), sr = buf.sampleRate;
-  let lp = 0, was = 0;
-  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < hop; j++) { lp += ((L[i * hop + j] + R[i * hop + j]) * .5 - lp) * .02; s += lp * lp } const v = Math.log(1e-5 + s); e[i] = Math.max(0, v - was); was = v }
-  e[0] = 0;
-  let best = 0, bpm = 140;
-  for (let b = 70; b < 180; b += .25) { const p = 60 / b * sr / hop; let s = 0; for (const m of [1, 2, 4]) for (let i = 0; i + p * m + 1 < n; i++) { const x = i + p * m, k = x | 0; s += e[i] * (e[k] * (1 - x + k) + e[k + 1] * (x - k)) / m } s *= Math.exp(-.5 * (Math.log2(b / 130) / .7) ** 2); if (s > best) { best = s; bpm = b } }
-  const p = 60 / bpm * sr / hop; let top = 0;
-  for (let o = 0; o < p; o++) { let s = 0; for (let x = o; x < n; x += p) s += e[x | 0]; if (s > top) { top = s; first = o * hop / sr } }
-  return bpm;
+// tempo and first beat, from how well the rhythm repeats after 1, 2, 4 ... beats
+function tempo(L, R, sr) {
+  const hop = 512, n = Math.min(Math.floor(L.length / hop), 20000), rate = 60 * sr / hop;
+  const low = new Float32Array(n), all = new Float32Array(n), hit = new Float32Array(n); let lp = 0, a = -9, b = -9, g = 0, k = 0;
+  for (let i = 0; i < n; i++) {
+    let s = 0, h = 0;
+    for (let j = i * hop, z = j + hop; j < z; j++) { const x = (L[j] + R[j]) * .5; lp += (x - lp) * .02; s += lp * lp; const y = x - lp; h += y * y }
+    const u = Math.log(1e-4 + s), v = Math.log(1e-4 + h);
+    if (i) { low[i] = Math.max(0, u - a); all[i] = 2 * low[i] + Math.max(0, v - b) } a = u; b = v;
+    const y = Math.sqrt(s), z = Math.sqrt(h); hit[i] = Math.max(0, y - g) + Math.max(0, z - k); g = y; k = z;
+  }
+  let m = 0; for (const v of all) m += v / n;
+  const e = all.map(v => v - m), N = Math.min(n, 9000);
+  const like = (lag, len) => { const k = lag | 0, f = lag - k; if (len - k < 400) return 0; let s = 0; for (let i = 0; i + k + 1 < len; i++) s += e[i] * (e[i + k] * (1 - f) + e[i + k + 1] * f); return s / (len - k) };
+  const near = (lag, len) => Math.max(like(lag - .5, len), like(lag, len), like(lag + .5, len));
+  let best = -1, bpm = 120;
+  for (let t = 70; t < 180; t += .25) {
+    const p = rate / t, s = (near(p, N) + near(2 * p, N) + 2.5 * near(4 * p, N) + 1.5 * near(8 * p, N) + near(16 * p, N)) * Math.exp(-.5 * (Math.log2(t / 125) / .8) ** 2);
+    if (s > best) { best = s; bpm = t }
+  }
+  if (bpm < 82) bpm *= 2;   // slow trap is counted in double time
+  // longer stretches of the song pin it down further
+  for (const [bars, by, w] of [[4, .02, .5], [8, .01, .16], [16, .005, .08]]) { const c = bpm; let top = 0; for (let t = c - w; t <= c + w; t += by) { const s = like(bars * 4 * rate / t, n); if (s > top) { top = s; bpm = t } } }
+  const whole = Math.round(bpm * 2) / 2; if (Math.abs(whole - bpm) < .06) bpm = whole;
+  const p = rate / bpm; let top = 0, first = 0;
+  for (let o = 0; o < p; o += .5) { let s = 0; for (let x = o; x < n - 1; x += p) s += Math.max(hit[x | 0], hit[(x | 0) + 1]); if (s > top) { top = s; first = o * hop / sr } }
+  return { bpm: Math.round(bpm * 100) / 100, first };
 }
 $('own').onchange = async e => {
   const f = e.target.files[0]; if (!f || !app) return;
   if (on) pause(); sound(); $('now').textContent = 'Reading ' + f.name;
-  try { const bytes = await f.arrayBuffer(), name = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').slice(0, 40); await load(bytes, name); $('bpm').value = tempo(); play() }
+  try { const bytes = await f.arrayBuffer(), name = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').slice(0, 40); await load(bytes, name); const t = tempo(L, R, buf.sampleRate); first = t.first; $('bpm').value = t.bpm; play() }
   catch { $('now').textContent = 'This file could not be read as audio' }
 };
 
