@@ -223,7 +223,9 @@ mod win {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW_), hInstance: me, lpszClassName: w!("Wrapper"), ..Default::default() });
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             println!("screen {sw}x{sh}");
-            let daw = CreateWindowExW(Default::default(), w!("TFruityLoopsMainForm"), w!("Midnight v7.flp - FL Studio 2026"), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 20, 10, (sw - 40).min(1880), sh - 60, None, None, Some(me), None).unwrap();
+            // FL Studio is a Delphi program, where the main window can belong to a hidden one
+            let app = CreateWindowExW(Default::default(), w!("Wrapper"), w!("FL Studio"), WS_POPUP, 0, 0, 0, 0, None, None, Some(me), None).unwrap();
+            let daw = CreateWindowExW(Default::default(), w!("TFruityLoopsMainForm"), w!("Midnight v7.flp - FL Studio 2026"), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 20, 10, (sw - 40).min(1880), sh - 60, Some(app), None, Some(me), None).unwrap();
             SetTimer(Some(daw), 1, 40, None);
             let _ = SetForegroundWindow(daw);
             pump(Duration::from_millis(400));

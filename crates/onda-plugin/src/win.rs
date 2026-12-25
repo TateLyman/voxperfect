@@ -361,7 +361,7 @@ fn find_daw() -> Option<HWND> {
     struct Look { pid: u32, fl: Option<HWND>, big: Option<(i32, HWND)> }
     unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
         let k = &mut *(lp.0 as *mut Look);
-        if !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) { return true.into() }
+        if !IsWindowVisible(h).as_bool() { return true.into() }
         let mut n = [0u16; 64];
         let l = GetClassNameW(h, &mut n) as usize;
         let class = String::from_utf16_lossy(&n[..l]);
@@ -369,7 +369,9 @@ fn find_daw() -> Option<HWND> {
         GetWindowThreadProcessId(h, Some(&mut pid));
         // FL can run plugins in a helper process, so its own class counts from anywhere
         if class == "TFruityLoopsMainForm" && (pid == k.pid || k.fl.is_none()) { k.fl = Some(h) }
-        if pid == k.pid && !class.starts_with("Onda") {
+        // (FL's own window may be owned by a hidden one, as in many Delphi programs)
+        let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+        if pid == k.pid && !owned && !class.starts_with("Onda") {
             let mut r = RECT::default();
             if GetWindowRect(h, &mut r).is_ok() {
                 let a = (r.right - r.left) * (r.bottom - r.top);
